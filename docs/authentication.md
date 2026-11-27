@@ -44,6 +44,13 @@ order:
 3. Otherwise, the `webServer` scheme, host and port from
    `config/<mode>.yaml`.
 
+If the server answers under more than one name, such as `mips.example.org`
+beside `app.mips.example.org`, sign-in still always happens on the public
+origin: a sign-in started under another name is moved there first, and the
+browser ends up signed in there. The reverse proxy must pass the browser's host
+on (`Host` or `X-Forwarded-Host`, see [security.md](security.md)) for the server
+to tell the names apart.
+
 Three ways this goes wrong:
 
 - **A reverse proxy terminates TLS.** Your browser is at
@@ -389,6 +396,7 @@ same origin that serves the app. The Flutter app never sees a provider token.
 
 ```
 browser → GET  <site>/auth/login       redirect to your provider, with PKCE
+                                       (to <site> first, if reached by another name)
 provider → GET <site>/auth/callback    code exchanged server-to-server
                                        Set-Cookie: flumip_auth (HttpOnly)
                                        redirect to "/"
