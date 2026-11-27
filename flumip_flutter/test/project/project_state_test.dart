@@ -99,6 +99,32 @@ void main() {
       );
     });
 
+    test('an error without a completion is failed, not ready to run', () {
+      // ⚠️ The deployed hg38 KAT2B/ANKRD11/FLT4 run: mipgen died before any
+      // progress, the server stored the reason but no `completedIn`, and the
+      // project went back to "Ready to run" with the message never shown.
+      expect(
+        ProjectState.of(
+          p(
+            genes: ['KAT2B'],
+            genome: 3,
+            bedFileCreated: true,
+            error: 'MIP generation failed: out of space',
+          ),
+        ),
+        ProjectState.failed,
+      );
+    });
+
+    test('a running project is running even with an error on it', () {
+      // The server clears `error` when a run starts; a list fetched a moment
+      // earlier may still carry it, and the live run is the truer answer.
+      expect(
+        ProjectState.of(p(bedFileCreated: true, active: true, error: 'old')),
+        ProjectState.running,
+      );
+    });
+
     test('running wins over a previous completion', () {
       // ⚠️ Re-running a finished project leaves `completedIn` set from last
       // time. Checking it first would report a live run as "Complete".

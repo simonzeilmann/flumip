@@ -43,8 +43,15 @@ enum ProjectState {
     // queues a re-run, but a list fetched a moment earlier may still carry it,
     // and "waiting to run" is the truer answer either way.
     if (project.queuedAt != null) return queued;
+    // ⚠️ An error fails the project with or without `completedIn`. The server
+    // clears `error` whenever a run starts or is queued, so on a project that
+    // is neither running nor queued it can only be the last run's verdict. Some
+    // failures arrive without `completedIn`: a queued run that could not
+    // start, and — before the server set it on every ending — a run that died
+    // before writing any progress. Waiting for `completedIn` sent those back to
+    // "Ready to run" with the message hidden, as if nothing had happened.
+    if (project.error.isNotEmpty) return failed;
     if (project.completedIn != null) {
-      if (project.error.isNotEmpty) return failed;
       // ⚠️ Still complete. A warning means the MIPs are there and something
       // about the run is worth reading — a UCSC track that could not be built,
       // say. Reporting that as a failure is what this distinction exists to

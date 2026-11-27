@@ -802,6 +802,10 @@ void main() {
       expect(project.error, contains(mipgenLogName));
       expect(project.active, isFalse);
       expect(project.pid, 0);
+      // ⚠️ The ending is recorded too. Without it the app read this project as
+      // "Ready to run" and never showed the error: the deployed hg38
+      // KAT2B/ANKRD11/FLT4 run went back to the BED step with no message.
+      expect(project.completedIn, isNotNull);
     }, tags: ['unit']);
 
     test('a failure reports what mipgen actually said', () async {

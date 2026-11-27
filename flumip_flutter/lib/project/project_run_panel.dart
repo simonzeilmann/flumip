@@ -76,12 +76,18 @@ class ProjectRunPanel extends StatelessWidget {
     // One derivation, shared with the collapsed row's pill, so the two cannot
     // disagree about what this project is doing.
     final state = ProjectState.of(project);
-    final idle = !state.isRunning && !state.isFinished;
+    // ⚠️ A failed project is idle too: the server lets it run again, and its
+    // message says to. Leaving the start section out stranded it with an error
+    // and no button.
+    final idle = !state.isRunning && !state.succeeded;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 16,
       children: [
+        // First, so the reason reads before the button that retries.
+        if (state == ProjectState.failed)
+          ErrorBanner('The design failed: ${project.error}'),
         if (idle) _BedFileStep(project: project, onCreate: onCreateBedFile),
         if (project.bedFileCreated && idle) _startSection(context),
         if (state == ProjectState.queued)
@@ -92,8 +98,6 @@ class ProjectRunPanel extends StatelessWidget {
         else if (state.isRunning)
           MipgenProgressPanel(progress: progress, elapsed: _elapsed),
         if (state.succeeded) _resultSection(context),
-        if (state == ProjectState.failed)
-          ErrorBanner('The design failed: ${project.error}'),
       ],
     );
   }

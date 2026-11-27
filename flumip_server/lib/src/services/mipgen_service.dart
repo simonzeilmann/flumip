@@ -990,9 +990,6 @@ class MipgenService {
         project.size = await fileService.getDirSize(
           "${settings.projectDir}/${project.folderName!}",
         );
-        if (project.started != null) {
-          project.completedIn = DateTime.now().difference(project.started!);
-        }
 
         // ⚠️ A progress file is not a finished design. Ask [designProblem]
         // before calling this a success — a run cut short leaves one behind
@@ -1049,6 +1046,16 @@ class MipgenService {
       );
       project.error = "MIP generation failed: $e";
     } finally {
+      // ⚠️ Every ending gets a duration, a failed one included. It used to be
+      // set only once a progress file had been found, so a run that died
+      // early (no progress file) or threw while being finalized was stored
+      // with an `error` but no `completedIn`. The app reads `completedIn` as
+      // "this run has ended", so that project showed as "Ready to run" again:
+      // no failure, no message, as if Generate had never been pressed. The
+      // failure email's "Ran for" line wants it too.
+      if (project.started != null) {
+        project.completedIn = DateTime.now().difference(project.started!);
+      }
       project.pid = 0;
       project.active = false;
       await projectService.updateProject(session, project);
