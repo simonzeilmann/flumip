@@ -247,13 +247,75 @@ void main() {
       expect(find.textContaining('Missing:'), findsNothing);
     });
 
-    testWidgets('keeps the sign-in fields on show with sign-in optional', (
+    SwitchListTile signInSwitch(WidgetTester tester) =>
+        tester.widget(find.widgetWithText(SwitchListTile, 'Require sign-in'));
+
+    testWidgets('locks "Require sign-in" on while it is on', (tester) async {
+      // Stored off, as a public instance set up before this rule may have it:
+      // shown on, so the next save puts it right instead of being refused.
+      await pumpForm(tester, loginRequired: false, publicMode: true);
+
+      expect(signInSwitch(tester).value, isTrue);
+      expect(signInSwitch(tester).onChanged, isNull);
+      expect(find.text('OIDC issuer'), findsOneWidget);
+    });
+
+    testWidgets('"Require sign-in" is free again without it', (tester) async {
+      await pumpForm(tester, loginRequired: true);
+      expect(signInSwitch(tester).onChanged, isNotNull);
+    });
+
+    testWidgets('switching it on switches sign-in on too', (tester) async {
+      final form = await pumpForm(
+        tester,
+        signedInAsAdmin: true,
+        authStatus: secretStored,
+      );
+      form.loginRequired = false;
+      form.newPassword.text = 'typed before';
+
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Public mode'));
+
+      expect(form.publicMode, isTrue);
+      expect(form.loginRequired, isTrue);
+      expect(form.newPassword.text, isEmpty);
+    });
+
+    testWidgets('disables the settings password', (tester) async {
+      // A public server refuses it, so changing it would do nothing.
+      await pumpForm(tester, publicMode: true, settingsPasswordIsDefault: true);
+
+      final field = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Settings password'),
+      );
+      expect(field.enabled, isFalse);
+      expect(find.textContaining('Not used on a public instance'), findsOne);
+      expect(find.textContaining('default settings password'), findsNothing);
+    });
+
+    testWidgets('disables it when the environment makes the server public', (
       tester,
     ) async {
-      // Administrators still sign in on a public instance, so the provider is
-      // still in use when "Require sign-in" is off.
-      await pumpForm(tester, loginRequired: false, publicMode: true);
-      expect(find.text('OIDC issuer'), findsOneWidget);
+      await pumpForm(
+        tester,
+        authStatus: AuthAdminStatusDto(
+          envOverrides: const ['FLUMIP_PUBLIC_MODE'],
+        ),
+      );
+
+      final field = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Settings password'),
+      );
+      expect(field.enabled, isFalse);
+    });
+
+    testWidgets('leaves the settings password alone elsewhere', (tester) async {
+      await pumpForm(tester);
+
+      final field = tester.widget<TextField>(
+        find.widgetWithText(TextField, 'Settings password'),
+      );
+      expect(field.enabled, isNot(false));
     });
   });
 

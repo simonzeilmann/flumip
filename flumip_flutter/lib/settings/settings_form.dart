@@ -136,7 +136,11 @@ class SettingsForm {
 
     mailActive = settings.mailActive;
     startTLS = settings.startTLS;
-    loginRequired = settings.loginRequired;
+    // On while public mode is, whatever was stored: the server refuses a
+    // public instance with it off (`SettingsEndpoint.updateSettings`). A row
+    // from before that rule may still have it off, and this is what lets the
+    // next save put it right instead of being refused.
+    loginRequired = settings.loginRequired || settings.publicMode;
     publicMode = settings.publicMode;
 
     // ⚠️ Cleared, never populated. The server does not send any of these three

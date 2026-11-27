@@ -96,10 +96,15 @@ So the order matters:
 2. Switch **Require sign-in** on and save. Sign in with your administrator
    address.
 3. Open **Settings → Public instance**, switch **Public mode** on, fill in the
-   fields below, and save.
-4. Optionally switch **Require sign-in** off again. Public mode keeps sign-in
-   available for administrators either way: the **Administrator sign-in** link
-   is on the entry notice and in the app bar.
+   fields below, and save. The **Administrator sign-in** link is on the entry
+   notice and in the app bar.
+
+While public mode is on, **Require sign-in** stays on and can't be switched off.
+It doesn't affect visitors, who still come in as guests. It decides what happens
+if public mode is switched off later: with it off, the server would be open to
+anyone. To turn both off, switch public mode off first. The
+**Settings password** field is greyed out too, because a public instance
+doesn't accept the password.
 
 The **Public mode** switch stays greyed out until this is done, and says what
 is missing. It needs you to be signed in as an administrator, and the issuer URL,
@@ -108,6 +113,17 @@ client ID, client secret and at least one administrator address to be filled in
 works before you need it. The server checks the same thing when you save, and
 also refuses to clear any of those fields, or the client secret, while public
 mode is on. Switching public mode off is always allowed.
+
+Saving also checks that the identity provider answers, when you switch public
+mode on and when you change the issuer URL of a public instance. A provider
+that is down doesn't block other changes.
+
+Some mistakes FLUMIP can't catch: whether the provider accepts a new client ID
+or secret, and whether the addresses left on the administrator list belong to
+people who can sign in. Before saving either kind of change on a public
+instance, the Settings tab asks you to confirm. Your own session keeps working
+for up to 12 hours after the change, so sign in once in a private window before
+then. If that fails, put the old values back while you still can.
 
 You can also set `FLUMIP_PUBLIC_MODE=true` in the environment
 (`/etc/flumip/flumip.env`, or `.env` beside `compose.yaml` with Docker). It

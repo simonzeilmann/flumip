@@ -266,18 +266,29 @@ class AdminSettingsForm extends StatelessWidget {
         'Single sign-on through an OpenID Connect provider. '
         'Off means anyone who can reach the server can use it.',
     children: [
+      // ⚠️ Locked on while public mode is on, as the server insists. Visitors
+      // are let in as guests either way; what this decides is how the server
+      // behaves once public mode is switched off again, and off would open
+      // every project to anybody.
       SwitchListTile(
         value: form.loginRequired,
         title: const Text('Require sign-in'),
+        subtitle: form.publicMode
+            ? const Text(
+                'Stays on while public mode is on: it is how administrators '
+                'get in, and it keeps projects private if public mode is '
+                'switched off later.',
+              )
+            : null,
         contentPadding: EdgeInsets.zero,
-        onChanged: (value) {
-          form.loginRequired = value;
-          onChanged();
-        },
+        onChanged: form.publicMode
+            ? null
+            : (value) {
+                form.loginRequired = value;
+                onChanged();
+              },
       ),
-      // Also on a public instance with "Require sign-in" off: signing in is
-      // still how administrators get in there, so the fields are still in use.
-      if (form.loginRequired || form.publicMode)
+      if (form.loginRequired)
         // ⚠️ Not const: authStatus arrives asynchronously, and a const-elided
         // widget would never show the env-override markers.
         SsoSettings(
@@ -301,53 +312,66 @@ class AdminSettingsForm extends StatelessWidget {
   /// It had no heading at all before — the password field sat between the
   /// sign-in block and a "Demo mode" checkbox (retired since; public mode
   /// replaced it), with nothing saying what either was for.
-  FormSection _security(BuildContext context) => FormSection(
-    title: 'Security',
-    children: [
-      // ⚠️ Write-only, like the two secrets above. The save path reads `.text`,
-      // sends it and clears it, so an empty field means "keep the current
-      // password". The server stores only a hash and has nothing to show here.
-      TextField(
-        controller: form.newPassword,
-        obscureText: true,
-        enableSuggestions: false,
-        autocorrect: false,
-        decoration: const InputDecoration(
-          labelText: 'Settings password',
-          helperMaxLines: 3,
-          helperText:
-              'Opens this tab on an install without sign-in. Type here to '
-              'change it; leave empty to keep the current one.',
-        ),
-      ),
-      // Shown instead of the password itself, which used to make this obvious
-      // simply by sitting in the box above.
-      if (settingsPasswordIsDefault)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.warning_amber_rounded,
-                size: 18,
-                color: Theme.of(context).colorScheme.error,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  'This install still uses the default settings password. '
-                  'Anyone who knows it can configure this server.',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                ),
-              ),
-            ],
+  ///
+  /// Disabled on a public instance, which refuses the password: changing it
+  /// there would look like it did something.
+  FormSection _security(BuildContext context) {
+    final public =
+        form.publicMode ||
+        (authStatus?.envOverrides.contains('FLUMIP_PUBLIC_MODE') ?? false);
+    return FormSection(
+      title: 'Security',
+      children: [
+        // ⚠️ Write-only, like the two secrets above. The save path reads `.text`,
+        // sends it and clears it, so an empty field means "keep the current
+        // password". The server stores only a hash and has nothing to show here.
+        TextField(
+          controller: form.newPassword,
+          enabled: !public,
+          obscureText: true,
+          enableSuggestions: false,
+          autocorrect: false,
+          decoration: InputDecoration(
+            labelText: 'Settings password',
+            helperMaxLines: 3,
+            helperText: public
+                ? 'Not used on a public instance: only administrators who '
+                      'sign in can open this tab. Switch public mode off to '
+                      'change it.'
+                : 'Opens this tab on an install without sign-in. Type here to '
+                      'change it; leave empty to keep the current one.',
           ),
         ),
-    ],
-  );
+        // Shown instead of the password itself, which used to make this obvious
+        // simply by sitting in the box above. Not on a public instance, where
+        // nothing here could act on it.
+        if (settingsPasswordIsDefault && !public)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(
+                  Icons.warning_amber_rounded,
+                  size: 18,
+                  color: Theme.of(context).colorScheme.error,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Text(
+                    'This install still uses the default settings password. '
+                    'Anyone who knows it can configure this server.',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+      ],
+    );
+  }
 
   /// Public mode, and everything a public instance needs that an internal one
   /// does not. See docs/public-instance.md.
@@ -398,6 +422,13 @@ class AdminSettingsForm extends StatelessWidget {
               ? null
               : (value) {
                   form.publicMode = value;
+                  if (value) {
+                    // Both follow from public mode: sign-in is locked on, and
+                    // the password field is disabled — so a password typed
+                    // into it before must not be sent with this save.
+                    form.loginRequired = true;
+                    form.newPassword.clear();
+                  }
                   onChanged();
                 },
         ),

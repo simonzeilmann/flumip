@@ -8,6 +8,7 @@ import '../ui/form_section.dart';
 import '../ui/layout.dart';
 import 'admin_settings_form.dart';
 import 'settings_access_views.dart';
+import 'public_save_warnings.dart';
 import 'settings_controller.dart';
 
 /// Server configuration, for whoever is allowed to see it.
@@ -96,6 +97,25 @@ class _SettingsTabState extends State<SettingsTab> {
     };
   }
 
+  /// Saves, after asking first when the save changes single sign-on on a
+  /// public instance in a way the server cannot check; see
+  /// [publicSaveWarnings].
+  Future<void> _save() async {
+    final stored = _controller.settings;
+    if (stored != null) {
+      final warnings = publicSaveWarnings(
+        form: _controller.form,
+        stored: stored,
+        authStatus: _controller.authStatus,
+        myEmail: authController.user?.email,
+      );
+      if (warnings.isNotEmpty && !await confirmPublicSave(context, warnings)) {
+        return;
+      }
+    }
+    await _controller.save();
+  }
+
   /// The error banner sits above whichever branch is showing.
   ///
   /// ⚠️ **Above, not inside the form.** The retry branch renders only a button;
@@ -120,8 +140,7 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
         Expanded(child: body),
-        if (saveBar)
-          FormSaveBar(onSave: _controller.save, maxWidth: ContentWidth.form),
+        if (saveBar) FormSaveBar(onSave: _save, maxWidth: ContentWidth.form),
       ],
     );
   }

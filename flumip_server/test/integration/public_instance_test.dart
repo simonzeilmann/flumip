@@ -1012,6 +1012,7 @@ void main() {
           await Settings.db.findFirstRow(session) ??
           await Settings.db.insertRow(session, Settings());
       settings
+        ..loginRequired = true
         ..oidcIssuer = issuer
         ..oidcClientId = 'flumip'
         ..oidcClientSecret = 's3cret'
@@ -1023,7 +1024,10 @@ void main() {
 
     Future<void> switchOn() async {
       final settings = await endpoints.settings.getSettings(admin, null);
-      settings.publicMode = true;
+      // As the app sends it: switching public mode on switches sign-in on.
+      settings
+        ..publicMode = true
+        ..loginRequired = true;
       await endpoints.settings.updateSettings(admin, null, settings);
     }
 
@@ -1056,10 +1060,15 @@ void main() {
 
     test('is refused with only the settings password', () async {
       // Public mode refuses the password from the moment it is saved, so the
-      // person saving it this way would be locked out of Settings.
-      await configureSso();
-      final settings = (await Settings.db.findFirstRow(session))!;
-      settings.publicMode = true;
+      // person saving it this way would be locked out of Settings. No single
+      // sign-on configured: with it enforcing, the password would be refused
+      // before this rule is reached.
+      final settings =
+          await Settings.db.findFirstRow(session) ??
+          await Settings.db.insertRow(session, Settings());
+      settings
+        ..publicMode = true
+        ..loginRequired = true;
 
       // The message, not just the type: a wrong password is an
       // ArgumentException too, and would pass this for the wrong reason.
@@ -1131,13 +1140,106 @@ void main() {
       expect(stored.oidcClientSecret, 's3cret');
     });
 
+    test('is refused when the provider does not answer', () async {
+      // Filled in is not the same as working: a typo in the issuer would
+      // leave nobody able to sign in once the current session ends.
+      await configureSso();
+      http.reset();
+
+      await expectLater(
+        switchOn(),
+        throwsA(
+          isA<ArgumentException>().having(
+            (e) => e.message,
+            'message',
+            contains('did not answer'),
+          ),
+        ),
+      );
+      expect(sl<AuthRuntime>().config.publicMode, isFalse);
+    });
+
+    test('a new issuer on a public instance has to answer', () async {
+      await configureSso();
+      await switchOn();
+
+      final settings = await endpoints.settings.getSettings(admin, null);
+      settings.oidcIssuer = 'https://typo.example.org';
+      await expectLater(
+        endpoints.settings.updateSettings(admin, null, settings),
+        throwsA(
+          isA<ArgumentException>().having(
+            (e) => e.message,
+            'message',
+            contains('https://typo.example.org did not answer'),
+          ),
+        ),
+      );
+      expect((await Settings.db.findFirstRow(session))!.oidcIssuer, issuer);
+    });
+
+    test('a provider outage does not block unrelated saves', () async {
+      // Checked on switching on and on a new issuer only, so an administrator
+      // can still correct the terms while the provider is down.
+      await configureSso();
+      await switchOn();
+      http.reset();
+
+      final settings = await endpoints.settings.getSettings(admin, null);
+      settings.publicNoticeText = 'Research use only.';
+      await endpoints.settings.updateSettings(admin, null, settings);
+
+      expect(
+        (await Settings.db.findFirstRow(session))!.publicNoticeText,
+        'Research use only.',
+      );
+    });
+
+    test('needs "Require sign-in" on', () async {
+      // Off would leave the server open to anybody the moment public mode is
+      // switched off again.
+      await configureSso();
+      final settings = await endpoints.settings.getSettings(admin, null);
+      settings
+        ..publicMode = true
+        ..loginRequired = false;
+
+      await expectLater(
+        endpoints.settings.updateSettings(admin, null, settings),
+        throwsA(
+          isA<ArgumentException>().having(
+            (e) => e.message,
+            'message',
+            contains('"Require sign-in" cannot be switched off'),
+          ),
+        ),
+      );
+      expect(sl<AuthRuntime>().config.publicMode, isFalse);
+    });
+
+    test('"Require sign-in" cannot be switched off while it is on', () async {
+      await configureSso();
+      await switchOn();
+
+      final settings = await endpoints.settings.getSettings(admin, null);
+      settings.loginRequired = false;
+      await expectLater(
+        endpoints.settings.updateSettings(admin, null, settings),
+        throwsA(isA<ArgumentException>()),
+      );
+      expect((await Settings.db.findFirstRow(session))!.loginRequired, isTrue);
+    });
+
     test('switching it off needs no single sign-on', () async {
       // The way out of a half-configured public instance has to stay open.
       await configureSso();
       await switchOn();
       final settings = await endpoints.settings.getSettings(admin, null);
+      // Sign-in off in the same save too: switching both off at once is a
+      // deliberate choice, not the accident the rule above guards against.
       settings
         ..publicMode = false
+        ..loginRequired = false
         ..oidcIssuer = ''
         ..oidcClientId = ''
         ..oidcAdminEmails = '';

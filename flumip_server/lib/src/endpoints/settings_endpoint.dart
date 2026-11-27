@@ -133,6 +133,24 @@ class SettingsEndpoint extends Endpoint {
         );
       }
 
+      // ⚠️ "Require sign-in" stays on for as long as public mode is. It does
+      // not affect visitors — public mode lets them in as guests either way —
+      // but it is what a public server falls back to when public mode is
+      // switched off: with it off, that server would open every project to
+      // anybody. Switching both off in one save is a deliberate choice and is
+      // allowed. Checked on the two settings rather than the resolved
+      // configuration, so an environment variable forcing either one cannot
+      // make every save fail.
+      if (settings.publicMode && !settings.loginRequired) {
+        throw ArgumentException(
+          message:
+              '"Require sign-in" cannot be switched off while public mode is '
+              'on: signing in is how administrators get in, and it is what '
+              'keeps projects private if public mode is switched off later. '
+              'Switch public mode off first.',
+        );
+      }
+
       // ⚠️ And a public instance needs single sign-on that can actually
       // sign an administrator in, checked on what this save would leave
       // behind rather than on the switch alone: blanking the client ID or the
@@ -140,12 +158,12 @@ class SettingsEndpoint extends Endpoint {
       // session above only proves the provider worked *before* this save.
       // Checked on the resolved configuration, so the environment counts both
       // ways — it can supply what Settings leaves empty, or force public mode on.
-      _requireAdminSignInForPublicMode(
-        runtime.resolveFor(
-          session,
-          settings.copyWith(oidcClientSecret: stored.oidcClientSecret),
-        ),
+      final proposed = runtime.resolveFor(
+        session,
+        settings.copyWith(oidcClientSecret: stored.oidcClientSecret),
       );
+      _requireAdminSignInForPublicMode(proposed);
+      await _requireProviderForPublicMode(session, before, proposed);
 
       await settingsService.updateSettings(session, settings);
       await runtime.broadcastConfigChange(session);
@@ -206,6 +224,41 @@ class SettingsEndpoint extends Endpoint {
           '${missing.join(', ')}. Fill in the sign-in section first, or switch '
           'public mode off.',
     );
+  }
+
+  /// Refuses switching public mode on, or pointing a public instance at a
+  /// different issuer, when that provider does not answer discovery.
+  ///
+  /// Only on those two changes, not on every save: a provider having an outage
+  /// must not stop an administrator correcting the terms text. The settings tab
+  /// shows the current provider's state for that (`getAuthAdminStatus`).
+  ///
+  /// ⚠️ An answer proves the issuer, not the client: whether the client ID and
+  /// secret are registered there only shows at the first sign-in, which is why
+  /// the app warns before saving a change to them.
+  Future<void> _requireProviderForPublicMode(
+    Session session,
+    AuthConfig before,
+    AuthConfig proposed,
+  ) async {
+    if (!proposed.publicMode) return;
+    if (before.publicMode && before.issuer == proposed.issuer) return;
+    try {
+      await sl<OidcClient>().discover(proposed.issuer);
+    } catch (e) {
+      session.log(
+        'Refused a public-mode save: the identity provider at '
+        '${proposed.issuer} did not answer discovery. $e',
+        level: LogLevel.warning,
+      );
+      throw ArgumentException(
+        message:
+            'The identity provider at ${proposed.issuer} did not answer, so '
+            'nobody could sign in to this public server as an administrator. '
+            'Check the issuer URL and use "Test connection" in the sign-in '
+            'section before saving. ($e)',
+      );
+    }
   }
 
   /// Sets the OIDC client secret.

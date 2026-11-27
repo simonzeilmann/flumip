@@ -154,16 +154,26 @@ void main() {
         mailActive: false,
         startTLS: true,
         loginRequired: false,
-        publicMode: true,
+        publicMode: false,
       ),
     );
 
     expect(form.mailActive, isFalse);
     expect(form.startTLS, isTrue);
     expect(form.loginRequired, isFalse);
-    expect(form.publicMode, isTrue);
+    expect(form.publicMode, isFalse);
 
     form.loginRequired = true;
+    expect(form.toSettings(id: 1).loginRequired, isTrue);
+  });
+
+  test('⚠️ sign-in loads as on for a public instance stored with it off', () {
+    // The server now refuses that pair; loading it as on is what lets the
+    // next save put an older row right instead of failing.
+    form.load(settingsFixture(loginRequired: false, publicMode: true));
+
+    expect(form.publicMode, isTrue);
+    expect(form.loginRequired, isTrue);
     expect(form.toSettings(id: 1).loginRequired, isTrue);
   });
 }

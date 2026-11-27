@@ -210,10 +210,10 @@ in `.env` there.
 ## On a public instance
 
 [Public mode](public-instance.md) changes three things here. Visitors don't sign
-in at all: they accept an entry notice and become guests. Signing in stays
-available, and it is how administrators get in, even with "Require sign-in"
-switched off. And **the settings password is refused**, the same way it is
-whenever sign-in is enforced, because public mode always enforces.
+in at all: they accept an entry notice and become guests. Signing in is how
+administrators get in, so "Require sign-in" is locked on while public mode is on.
+And **the settings password is refused**, the same way it is whenever sign-in is
+enforced, because public mode always enforces.
 
 ## Why sign-in might not be enforced
 
