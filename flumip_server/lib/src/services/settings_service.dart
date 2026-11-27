@@ -36,19 +36,20 @@ const initialSettingsPasswordEnv = 'FLUMIP_INITIAL_SETTINGS_PASSWORD';
 /// that installers and admins can find it with `grep`.
 const initialSettingsPasswordLogPrefix = 'FLUMIP INITIAL SETTINGS PASSWORD: ';
 
-/// How long a project survives on a demo install.
+/// How long a guest's project survives on a public instance, and how much each
+/// "Keep longer" adds.
 ///
 /// Clamped, because the value is typed into a settings box and both ends are
 /// reachable by accident. Zero or negative would delete a project the instant it
 /// was created — including the one whose creation scheduled the call — and an
 /// absurd figure would schedule a future call so far out that it is effectively
 /// a leak. One hour to a year.
-Duration demoRetention(Settings settings) {
-  final hours = settings.demoModeRetentionHours.clamp(1, 24 * 365);
+Duration projectRetention(Settings settings) {
+  final hours = settings.projectRetentionHours.clamp(1, 24 * 365);
   return Duration(hours: hours);
 }
 
-/// How long a guest's SNP set is kept. Clamped like [demoRetention]: one day to
+/// How long a guest's SNP set is kept. Clamped like [projectRetention]: one day to
 /// a year.
 Duration guestSnpRetention(Settings settings) =>
     Duration(days: settings.guestSnpRetentionDays.clamp(1, 365));
@@ -65,11 +66,11 @@ int? guestSnpMaxBytes(Settings settings) {
 /// The furthest "Keep longer" can push a project's deletion, measured from its
 /// creation — and how long a guest's session lasts between visits.
 ///
-/// Never shorter than [demoRetention]: a maximum below the initial window would
+/// Never shorter than [projectRetention]: a maximum below the initial window would
 /// make extending a project *shorten* it.
 Duration maxProjectLifetime(Settings settings) {
   final days = Duration(days: settings.maxProjectLifetimeDays.clamp(1, 365));
-  final initial = demoRetention(settings);
+  final initial = projectRetention(settings);
   return days < initial ? initial : days;
 }
 
@@ -483,8 +484,7 @@ class SettingsService {
     final stored = await getSettings(session);
 
     stored
-      ..demoMode = settings.demoMode
-      ..demoModeRetentionHours = settings.demoModeRetentionHours
+      ..projectRetentionHours = settings.projectRetentionHours
       ..publicMode = settings.publicMode
       ..maxProjectLifetimeDays = settings.maxProjectLifetimeDays
       ..guestMaxProjects = settings.guestMaxProjects

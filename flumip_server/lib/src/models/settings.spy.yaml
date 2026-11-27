@@ -1,25 +1,28 @@
 class: Settings
 table: settings
 fields:
-  demoMode: bool, default=false
-  ### How long a project survives on a demo install, or a guest's on a public
-  ### one, in hours. 48 = 2 days.
+  ### How long a guest's project survives on a public instance, in hours, and
+  ### how much each "Keep longer" adds. 48 = 2 days.
   ###
   ### ⚠️ Read when the cleanup call *fires*, not only when it is scheduled, so
   ### raising it spares projects that were already queued. Lowering it cannot
   ### pull a scheduled deletion earlier — that project keeps the deadline it was
-  ### created with. See DemoModeCleanup.
-  demoModeRetentionHours: int, default=48
+  ### created with. See ProjectCleanupFutureCall.
+  ###
+  ### Was `demoModeRetentionHours`, from when a separate demo mode deleted every
+  ### project; public mode replaced it.
+  projectRetentionHours: int, default=48
   ### Public mode: an instance open to anonymous visitors, like UCSC BLAT.
   ###
   ### Visitors accept the entry notice and become guests with their own projects,
-  ### isolated from each other; administrators still sign in through the
-  ### identity provider. Implies demo-mode deletion, with
-  ### [demoModeRetentionHours] as the initial window. Overridden in both
-  ### directions by FLUMIP_PUBLIC_MODE. See docs/public-instance.md.
+  ### isolated from each other and deleted after [projectRetentionHours];
+  ### administrators still sign in through the identity provider, so it can only
+  ### be switched on once single sign-on is fully configured, with at least one
+  ### administrator address (`SettingsEndpoint.updateSettings`). Overridden in
+  ### both directions by FLUMIP_PUBLIC_MODE. See docs/public-instance.md.
   publicMode: bool, default=false
   ### The furthest "Keep longer" can push a project's deletion, in days after it
-  ### was created. Never shorter than [demoModeRetentionHours].
+  ### was created. Never shorter than [projectRetentionHours].
   maxProjectLifetimeDays: int, default=14
   ### How many projects one guest may have at a time. Administrators and
   ### signed-in users are not counted.

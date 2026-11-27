@@ -161,6 +161,21 @@ class AuthConfig {
   bool get isComplete =>
       issuer.isNotEmpty && clientId.isNotEmpty && clientSecret.isNotEmpty;
 
+  /// What is missing before an administrator can sign in, in words for a
+  /// message; empty when nothing is.
+  ///
+  /// A complete provider configuration is not enough on its own: with no
+  /// address on [adminEmails] every sign-in is an ordinary user. That matters
+  /// on a public instance, where signing in is the only way into Settings —
+  /// which is why public mode cannot be switched on while this is not empty
+  /// (`SettingsEndpoint.updateSettings`).
+  List<String> get missingForAdminSignIn => [
+    if (issuer.isEmpty) 'the issuer URL',
+    if (clientId.isEmpty) 'the client ID',
+    if (clientSecret.isEmpty) 'the client secret',
+    if (adminEmails.isEmpty) 'an administrator address',
+  ];
+
   /// Whether requests should be rejected without a valid session.
   ///
   /// [hasDiscovery] is passed in rather than held here because discovery is a

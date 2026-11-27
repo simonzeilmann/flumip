@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/auth/auth_runtime.dart';
-import 'package:flumip_server/src/future_calls/demo_mode_cleanup_future_call.dart';
+import 'package:flumip_server/src/future_calls/project_cleanup_future_call.dart';
 import 'package:flumip_server/src/auth/auth_tokens.dart';
 import 'package:flumip_server/src/auth/authentication_handler.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
@@ -12,6 +12,7 @@ import 'package:flumip_server/src/services/snp_service.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
 
+import '../support/fake_http_json_client.dart';
 import '../support/matchers.dart';
 import '../support/seed.dart';
 import '../support/temp_dir.dart';
@@ -49,7 +50,7 @@ void main() {
       );
       settings
         ..publicMode = publicMode
-        ..demoModeRetentionHours = retentionHours
+        ..projectRetentionHours = retentionHours
         ..maxProjectLifetimeDays = maxLifetimeDays
         ..guestMaxProjects = guestMaxProjects
         ..guestSnpMaxMegabytes = guestSnpMaxMegabytes
@@ -708,7 +709,7 @@ void main() {
           const Duration(days: 60),
         );
         final old = await Project.db.updateRow(session, project);
-        await DemoModeCleanupFutureCall().run(session, old);
+        await ProjectCleanupFutureCall().run(session, old);
         expect(await Project.db.findById(session, project.id!), isNotNull);
 
         await expectLater(
@@ -731,7 +732,7 @@ void main() {
           ..expires = DateTime.now().toUtc().subtract(const Duration(days: 20));
         final orphan = await Project.db.updateRow(session, project);
 
-        await DemoModeCleanupFutureCall().run(session, orphan);
+        await ProjectCleanupFutureCall().run(session, orphan);
         expect(await Project.db.findById(session, project.id!), isNull);
       });
 
@@ -876,7 +877,7 @@ void main() {
   withServerpod('Keeping a project indefinitely', (sessionBuilder, endpoints) {
     setup(authRuntime: AuthRuntime(environment: const {}));
     final session = sessionBuilder.build();
-    final cleanup = DemoModeCleanupFutureCall();
+    final cleanup = ProjectCleanupFutureCall();
 
     late TestSessionBuilder admin;
     late ({TestSessionBuilder builder, int userId}) guest;
@@ -889,7 +890,7 @@ void main() {
       );
       settings
         ..publicMode = true
-        ..demoModeRetentionHours = 24;
+        ..projectRetentionHours = 24;
       await Settings.db.updateRow(session, settings);
       await sl<AuthRuntime>().refresh(session);
 
@@ -994,20 +995,70 @@ void main() {
   });
 
   withServerpod('Switching public mode', (sessionBuilder, endpoints) {
-    setup(authRuntime: AuthRuntime(environment: const {}));
+    const issuer = 'https://idp.example.org';
+    final http = FakeHttpJsonClient();
+    setup(
+      httpClient: http,
+      authRuntime: AuthRuntime(environment: const {}),
+    );
     final session = sessionBuilder.build();
 
+    late TestSessionBuilder admin;
+
+    /// Single sign-on as far as [adminEmails]: everything a public instance
+    /// needs to let an administrator in, unless a test takes a piece away.
+    Future<void> configureSso({String adminEmails = 'boss@uni.example'}) async {
+      final settings =
+          await Settings.db.findFirstRow(session) ??
+          await Settings.db.insertRow(session, Settings());
+      settings
+        ..oidcIssuer = issuer
+        ..oidcClientId = 'flumip'
+        ..oidcClientSecret = 's3cret'
+        ..oidcAdminEmails = adminEmails
+        ..authPublicUrl = 'https://flumip.example';
+      await Settings.db.updateRow(session, settings);
+      await sl<AuthRuntime>().refresh(session);
+    }
+
+    Future<void> switchOn() async {
+      final settings = await endpoints.settings.getSettings(admin, null);
+      settings.publicMode = true;
+      await endpoints.settings.updateSettings(admin, null, settings);
+    }
+
+    Matcher refusedFor(String missing) => throwsA(
+      isA<ArgumentException>().having(
+        (e) => e.message,
+        'message',
+        allOf(contains('Public mode needs single sign-on'), contains(missing)),
+      ),
+    );
+
     setUp(() async {
+      http.reset();
+      http.stubProvider(issuer: issuer);
       await session.caches.localPrio.clear();
       await sl<AuthRuntime>().refresh(session);
+      final seeded = await seedSignedInUser(
+        session,
+        email: 'boss@uni.example',
+        isAdmin: true,
+      );
+      admin = sessionBuilder.copyWith(
+        authentication: AuthenticationOverride.authenticationInfo(
+          'boss@uni.example',
+          {adminScope},
+          authId: '${seeded.authSession.id}',
+        ),
+      );
     });
 
     test('is refused with only the settings password', () async {
       // Public mode refuses the password from the moment it is saved, so the
       // person saving it this way would be locked out of Settings.
-      final settings =
-          await Settings.db.findFirstRow(session) ??
-          await Settings.db.insertRow(session, Settings());
+      await configureSso();
+      final settings = (await Settings.db.findFirstRow(session))!;
       settings.publicMode = true;
 
       // The message, not just the type: a wrong password is an
@@ -1026,47 +1077,84 @@ void main() {
     });
 
     test('is allowed for a signed-in administrator', () async {
-      final admin = await seedSignedInUser(
-        session,
-        email: 'boss@uni.example',
-        isAdmin: true,
-      );
-      final builder = sessionBuilder.copyWith(
-        authentication: AuthenticationOverride.authenticationInfo(
-          'boss@uni.example',
-          {adminScope},
-          authId: '${admin.authSession.id}',
-        ),
-      );
-      final settings = await endpoints.settings.getSettings(builder, null);
-      settings.publicMode = true;
+      await configureSso();
 
-      await endpoints.settings.updateSettings(builder, null, settings);
+      await switchOn();
 
       expect(sl<AuthRuntime>().config.publicMode, isTrue);
       expect(sl<AuthRuntime>().isEnforcing, isTrue);
     });
 
-    test('switching it off ends the guest sessions', () async {
-      final admin = await seedSignedInUser(
-        session,
-        email: 'boss@uni.example',
-        isAdmin: true,
-      );
-      final builder = sessionBuilder.copyWith(
-        authentication: AuthenticationOverride.authenticationInfo(
-          'boss@uni.example',
-          {adminScope},
-          authId: '${admin.authSession.id}',
+    test('is refused while single sign-on is not set up', () async {
+      // An administrator session is not proof enough on its own: it can
+      // outlive the configuration it was made with.
+      await expectLater(
+        switchOn(),
+        refusedFor(
+          'the issuer URL, the client ID, the client secret, '
+          'an administrator address',
         ),
       );
-      final settings = await endpoints.settings.getSettings(builder, null);
-      settings.publicMode = true;
-      await endpoints.settings.updateSettings(builder, null, settings);
+      expect(sl<AuthRuntime>().config.publicMode, isFalse);
+      expect(
+        (await Settings.db.findFirstRow(session))?.publicMode,
+        isNot(true),
+      );
+    });
+
+    test('is refused with nobody on the administrator list', () async {
+      // The provider works, but every sign-in would be an ordinary user, and
+      // nobody could reach Settings to switch it off again.
+      await configureSso(adminEmails: '');
+
+      await expectLater(switchOn(), refusedFor('an administrator address'));
+      expect(sl<AuthRuntime>().config.publicMode, isFalse);
+    });
+
+    test('taking single sign-on away while it is on is refused', () async {
+      await configureSso();
+      await switchOn();
+
+      final settings = await endpoints.settings.getSettings(admin, null);
+      settings.oidcClientId = '';
+      await expectLater(
+        endpoints.settings.updateSettings(admin, null, settings),
+        refusedFor('the client ID'),
+      );
+      await expectLater(
+        endpoints.settings.setOidcClientSecret(admin, null, ''),
+        refusedFor('the client secret'),
+      );
+
+      final stored = (await Settings.db.findFirstRow(session))!;
+      expect(stored.oidcClientId, 'flumip');
+      expect(stored.oidcClientSecret, 's3cret');
+    });
+
+    test('switching it off needs no single sign-on', () async {
+      // The way out of a half-configured public instance has to stay open.
+      await configureSso();
+      await switchOn();
+      final settings = await endpoints.settings.getSettings(admin, null);
+      settings
+        ..publicMode = false
+        ..oidcIssuer = ''
+        ..oidcClientId = ''
+        ..oidcAdminEmails = '';
+
+      await endpoints.settings.updateSettings(admin, null, settings);
+
+      expect(sl<AuthRuntime>().config.publicMode, isFalse);
+    });
+
+    test('switching it off ends the guest sessions', () async {
+      await configureSso();
+      await switchOn();
       await sl<AuthService>().acceptAsGuest(session);
 
+      final settings = await endpoints.settings.getSettings(admin, null);
       settings.publicMode = false;
-      await endpoints.settings.updateSettings(builder, null, settings);
+      await endpoints.settings.updateSettings(admin, null, settings);
 
       final guests = await AuthSession.db.find(
         session,

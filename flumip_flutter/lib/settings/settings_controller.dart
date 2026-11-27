@@ -93,6 +93,10 @@ class SettingsController extends ChangeNotifier {
 
   Settings? get settings => _settings;
   AuthAdminStatusDto? get authStatus => _authStatus;
+
+  /// Whether the caller came in as a signed-in administrator rather than with
+  /// the settings password — the only way public mode can be switched on.
+  bool get signedInAsAdmin => _access?.isAdmin ?? false;
   bool get smtpPasswordConfigured => _smtpConfigured;
 
   /// Whether the settings password is still the shipped `changeme`.

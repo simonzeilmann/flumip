@@ -490,8 +490,8 @@ it, or leave it empty to keep it.
 | **External tools** | The tools directory, the MIPGEN executable and the helpers around it. The defaults match `setup-mipgen.sh`. |
 | **Mail** | SMTP server, port, user, password, sender address, STARTTLS, and a **Send test email** button. |
 | **Sign-in** | Single sign-on through OpenID Connect; see below. |
-| **Security** | The settings password, and **Demo mode**, which deletes projects automatically after a set number of hours (default 168). Meant for public demonstration servers. |
-| **Public instance** | **Public mode**, for a server anyone can use without an account: the entry notice, how long projects are kept, projects per visitor, and the imprint and privacy policy links. See [docs/public-instance.md](docs/public-instance.md). |
+| **Security** | The settings password. |
+| **Public instance** | **Public mode**, for a server anyone can use without an account: the entry notice, how long projects are kept, projects per visitor, and the imprint and privacy policy links. It can only be switched on once single sign-on is set up. See [docs/public-instance.md](docs/public-instance.md). |
 | **Run limits** | How many designs run at once (the rest wait in a queue) and the most bwa threads one design may use. Both off by default. |
 
 ### Email

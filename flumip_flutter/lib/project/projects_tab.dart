@@ -116,7 +116,7 @@ class _ProjectsTabState extends State<ProjectsTab> {
               label: const Text('Create project'),
             ),
           ),
-          // On a public or demo server, said once up front rather than left to
+          // On a public server, said once up front rather than left to
           // be discovered from a date on each tile.
           if (retention != null)
             InfoBanner(

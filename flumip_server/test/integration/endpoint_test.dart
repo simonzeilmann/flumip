@@ -340,7 +340,7 @@ void main() {
           'changeme',
         );
         final updated = current.copyWith(
-          demoMode: true,
+          projectRetentionHours: 72,
           baseDir: '/rt/base',
           projectDir: '/rt/projects',
           genomeDir: '/rt/genomes',

@@ -86,6 +86,7 @@ class _SettingsTabState extends State<SettingsTab> {
           authStatus: _controller.authStatus,
           smtpPasswordConfigured: _controller.smtpPasswordConfigured,
           settingsPasswordIsDefault: _controller.settingsPasswordIsDefault,
+          signedInAsAdmin: _controller.signedInAsAdmin,
           onChanged: () => setState(() {}),
           onTestConnection: _controller.refreshAuthStatus,
           onSendTestMail: _controller.sendTestMail,

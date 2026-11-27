@@ -1,4 +1,5 @@
 import 'package:flumip_server/service_locator.dart';
+import 'package:flumip_server/src/auth/auth_config.dart';
 import 'package:flumip_server/src/auth/auth_runtime.dart';
 import 'package:flumip_server/src/auth/authentication_handler.dart';
 import 'package:flumip_server/src/auth/oidc_client.dart';
@@ -132,6 +133,20 @@ class SettingsEndpoint extends Endpoint {
         );
       }
 
+      // ⚠️ And a public instance needs single sign-on that can actually
+      // sign an administrator in, checked on what this save would leave
+      // behind rather than on the switch alone: blanking the client ID or the
+      // administrator list while public mode stays on is the same lockout. The
+      // session above only proves the provider worked *before* this save.
+      // Checked on the resolved configuration, so the environment counts both
+      // ways — it can supply what Settings leaves empty, or force public mode on.
+      _requireAdminSignInForPublicMode(
+        runtime.resolveFor(
+          session,
+          settings.copyWith(oidcClientSecret: stored.oidcClientSecret),
+        ),
+      );
+
       await settingsService.updateSettings(session, settings);
       await runtime.broadcastConfigChange(session);
       final after = runtime.config;
@@ -173,6 +188,26 @@ class SettingsEndpoint extends Endpoint {
     }
   }
 
+  /// Refuses a configuration that is a public instance on which no
+  /// administrator could sign in.
+  ///
+  /// Public mode refuses the settings password, so single sign-on is the only
+  /// way back into Settings. Switching it on without that, or taking it away
+  /// while public mode is on, leaves nobody able to administer the server
+  /// short of the environment or the database.
+  void _requireAdminSignInForPublicMode(AuthConfig config) {
+    if (!config.publicMode) return;
+    final missing = config.missingForAdminSignIn;
+    if (missing.isEmpty) return;
+    throw ArgumentException(
+      message:
+          'Public mode needs single sign-on set up, because signing in is the '
+          'only way into Settings on a public server. Missing: '
+          '${missing.join(', ')}. Fill in the sign-in section first, or switch '
+          'public mode off.',
+    );
+  }
+
   /// Sets the OIDC client secret.
   ///
   /// Separate from [updateSettings] because the secret is write-only: it is a
@@ -193,6 +228,11 @@ class SettingsEndpoint extends Endpoint {
       await settingsService.requireAdmin(session, password);
       final settings = await settingsService.getSettings(session);
       settings.oidcClientSecret = secret.trim().isEmpty ? null : secret.trim();
+      // Clearing the secret on a public instance is the lockout
+      // [updateSettings] refuses for the other sign-in fields.
+      _requireAdminSignInForPublicMode(
+        sl<AuthRuntime>().resolveFor(session, settings),
+      );
       await Settings.db.updateRow(session, settings);
       await sl<AuthRuntime>().broadcastConfigChange(session);
     } on ArgumentException {

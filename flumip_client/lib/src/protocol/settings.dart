@@ -16,8 +16,7 @@ abstract class Settings
     implements _isc.SerializableModel, _isc.ProtocolSerialization {
   Settings._({
     this.id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
     bool? publicMode,
     int? maxProjectLifetimeDays,
     int? guestMaxProjects,
@@ -54,8 +53,7 @@ abstract class Settings
     String? oidcAdminEmails,
     String? oidcDepartmentClaim,
     String? authPublicUrl,
-  }) : demoMode = demoMode ?? false,
-       demoModeRetentionHours = demoModeRetentionHours ?? 48,
+  }) : projectRetentionHours = projectRetentionHours ?? 48,
        publicMode = publicMode ?? false,
        maxProjectLifetimeDays = maxProjectLifetimeDays ?? 14,
        guestMaxProjects = guestMaxProjects ?? 10,
@@ -99,8 +97,7 @@ abstract class Settings
 
   factory Settings({
     int? id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
     bool? publicMode,
     int? maxProjectLifetimeDays,
     int? guestMaxProjects,
@@ -142,11 +139,7 @@ abstract class Settings
   factory Settings.fromJson(Map<String, dynamic> jsonSerialization) {
     return Settings(
       id: jsonSerialization['id'] as int?,
-      demoMode: jsonSerialization['demoMode'] == null
-          ? null
-          : _isc.BoolJsonExtension.fromJson(jsonSerialization['demoMode']),
-      demoModeRetentionHours:
-          jsonSerialization['demoModeRetentionHours'] as int?,
+      projectRetentionHours: jsonSerialization['projectRetentionHours'] as int?,
       publicMode: jsonSerialization['publicMode'] == null
           ? null
           : _isc.BoolJsonExtension.fromJson(jsonSerialization['publicMode']),
@@ -203,28 +196,30 @@ abstract class Settings
   /// the id will be null.
   int? id;
 
-  bool demoMode;
-
-  /// How long a project survives on a demo install, or a guest's on a public
-  /// one, in hours. 48 = 2 days.
+  /// How long a guest's project survives on a public instance, in hours, and
+  /// how much each "Keep longer" adds. 48 = 2 days.
   ///
   /// ⚠️ Read when the cleanup call *fires*, not only when it is scheduled, so
   /// raising it spares projects that were already queued. Lowering it cannot
   /// pull a scheduled deletion earlier — that project keeps the deadline it was
-  /// created with. See DemoModeCleanup.
-  int demoModeRetentionHours;
+  /// created with. See ProjectCleanupFutureCall.
+  ///
+  /// Was `demoModeRetentionHours`, from when a separate demo mode deleted every
+  /// project; public mode replaced it.
+  int projectRetentionHours;
 
   /// Public mode: an instance open to anonymous visitors, like UCSC BLAT.
   ///
   /// Visitors accept the entry notice and become guests with their own projects,
-  /// isolated from each other; administrators still sign in through the
-  /// identity provider. Implies demo-mode deletion, with
-  /// [demoModeRetentionHours] as the initial window. Overridden in both
-  /// directions by FLUMIP_PUBLIC_MODE. See docs/public-instance.md.
+  /// isolated from each other and deleted after [projectRetentionHours];
+  /// administrators still sign in through the identity provider, so it can only
+  /// be switched on once single sign-on is fully configured, with at least one
+  /// administrator address (`SettingsEndpoint.updateSettings`). Overridden in
+  /// both directions by FLUMIP_PUBLIC_MODE. See docs/public-instance.md.
   bool publicMode;
 
   /// The furthest "Keep longer" can push a project's deletion, in days after it
-  /// was created. Never shorter than [demoModeRetentionHours].
+  /// was created. Never shorter than [projectRetentionHours].
   int maxProjectLifetimeDays;
 
   /// How many projects one guest may have at a time. Administrators and
@@ -321,8 +316,7 @@ abstract class Settings
   @_isc.useResult
   Settings copyWith({
     int? id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
     bool? publicMode,
     int? maxProjectLifetimeDays,
     int? guestMaxProjects,
@@ -365,8 +359,7 @@ abstract class Settings
     return {
       '__className__': 'Settings',
       if (id != null) 'id': id,
-      'demoMode': demoMode,
-      'demoModeRetentionHours': demoModeRetentionHours,
+      'projectRetentionHours': projectRetentionHours,
       'publicMode': publicMode,
       'maxProjectLifetimeDays': maxProjectLifetimeDays,
       'guestMaxProjects': guestMaxProjects,
@@ -411,8 +404,7 @@ abstract class Settings
     return {
       '__className__': 'Settings',
       if (id != null) 'id': id,
-      'demoMode': demoMode,
-      'demoModeRetentionHours': demoModeRetentionHours,
+      'projectRetentionHours': projectRetentionHours,
       'publicMode': publicMode,
       'maxProjectLifetimeDays': maxProjectLifetimeDays,
       'guestMaxProjects': guestMaxProjects,
@@ -463,8 +455,7 @@ class _Undefined {}
 class _SettingsImpl extends Settings {
   _SettingsImpl({
     int? id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
     bool? publicMode,
     int? maxProjectLifetimeDays,
     int? guestMaxProjects,
@@ -503,8 +494,7 @@ class _SettingsImpl extends Settings {
     String? authPublicUrl,
   }) : super._(
          id: id,
-         demoMode: demoMode,
-         demoModeRetentionHours: demoModeRetentionHours,
+         projectRetentionHours: projectRetentionHours,
          publicMode: publicMode,
          maxProjectLifetimeDays: maxProjectLifetimeDays,
          guestMaxProjects: guestMaxProjects,
@@ -549,8 +539,7 @@ class _SettingsImpl extends Settings {
   @override
   Settings copyWith({
     Object? id = _Undefined,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
     bool? publicMode,
     int? maxProjectLifetimeDays,
     int? guestMaxProjects,
@@ -590,9 +579,8 @@ class _SettingsImpl extends Settings {
   }) {
     return Settings(
       id: id is int? ? id : this.id,
-      demoMode: demoMode ?? this.demoMode,
-      demoModeRetentionHours:
-          demoModeRetentionHours ?? this.demoModeRetentionHours,
+      projectRetentionHours:
+          projectRetentionHours ?? this.projectRetentionHours,
       publicMode: publicMode ?? this.publicMode,
       maxProjectLifetimeDays:
           maxProjectLifetimeDays ?? this.maxProjectLifetimeDays,

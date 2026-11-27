@@ -213,9 +213,9 @@ class _FutureCalls {
 
   late final checkMipgenProgress = _CheckMipgenProgressFutureCall();
 
-  late final demoModeCleanup = _DemoModeCleanupFutureCall();
-
   late final importSnp = _ImportSnpFutureCall();
+
+  late final projectCleanup = _ProjectCleanupFutureCall();
 }
 
 class _AuthEndpoint {
@@ -2596,24 +2596,6 @@ class _CheckMipgenProgressFutureCall {
   }
 }
 
-class _DemoModeCleanupFutureCall {
-  Future<void> run(
-    _ist.TestSessionBuilder sessionBuilder,
-    _idblq1ye.Project object,
-  ) async {
-    var _localUniqueSession =
-        (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild();
-    try {
-      await _i9339m0o.DemoModeCleanupRunFutureCall().invoke(
-        _localUniqueSession,
-        object,
-      );
-    } finally {
-      await _localUniqueSession.close();
-    }
-  }
-}
-
 class _ImportSnpFutureCall {
   Future<void> run(
     _ist.TestSessionBuilder sessionBuilder,
@@ -2623,6 +2605,24 @@ class _ImportSnpFutureCall {
         (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild();
     try {
       await _i9339m0o.ImportSnpRunFutureCall().invoke(
+        _localUniqueSession,
+        object,
+      );
+    } finally {
+      await _localUniqueSession.close();
+    }
+  }
+}
+
+class _ProjectCleanupFutureCall {
+  Future<void> run(
+    _ist.TestSessionBuilder sessionBuilder,
+    _idblq1ye.Project object,
+  ) async {
+    var _localUniqueSession =
+        (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild();
+    try {
+      await _i9339m0o.ProjectCleanupRunFutureCall().invoke(
         _localUniqueSession,
         object,
       );

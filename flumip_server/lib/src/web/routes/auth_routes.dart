@@ -115,6 +115,9 @@ SetCookieHeader _setCookie({
 /// would land in the other person's account ("login CSRF"). With it, a callback
 /// only completes in the browser that started the flow.
 ///
+/// ⚠️ It first moves the browser to the public URL when it was reached under
+/// another name: see [loginRelayTarget].
+///
 /// A GET, and safe as one: it signs nobody in and changes nothing but a
 /// short-lived row and cookie.
 class AuthLoginRoute extends Route {
@@ -122,6 +125,13 @@ class AuthLoginRoute extends Route {
 
   @override
   Future<Result> handleCall(Session session, Request request) async {
+    final relay = loginRelayTarget(
+      appOrigin: sl<AuthRuntime>().config.appOrigin,
+      addressedToApp: OriginGuard.current.addressedToApp(request),
+      relayed: request.url.queryParameters.containsKey(loginRelayedParameter),
+    );
+    if (relay != null) return Response.seeOther(relay);
+
     final authService = sl<AuthService>();
     // Opportunistic housekeeping: cheap, and it keeps the flow table from
     // accumulating abandoned rows without needing a scheduled job.
@@ -431,6 +441,37 @@ class AuthLogoutRoute extends Route {
     ),
     headers: Headers.build((h) => h['cache-control'] = ['no-store']),
   );
+}
+
+/// Query parameter `/auth/login` adds when it moves the browser to the public
+/// URL, so that it moves it only once. See [loginRelayTarget].
+const loginRelayedParameter = 'relayed';
+
+/// Where `/auth/login` must send the browser before it starts a sign-in, or
+/// null to start it right here.
+///
+/// The provider sends the browser back to `<appOrigin>/auth/callback`, and that
+/// is where the flow cookie is checked. A cookie belongs to the host that set
+/// it, so a sign-in started under any other name for the same server — the
+/// short name beside `app.`, an IP address — came back without it and was
+/// refused as "not started in this browser". Seen on staging, 2026-11-27.
+/// Moving first sets the cookie on the host that will read it, and leaves the
+/// signed-in browser on the public URL, where the session cookie then is too.
+///
+/// [addressedToApp] is [OriginGuard.addressedToApp]: only a definite "no" moves.
+/// Unknown (no public URL, no `Host`) starts the flow here, as before.
+///
+/// ⚠️ Only once: the target carries [loginRelayedParameter], and a request
+/// with it is never moved again. Behind a proxy that passes neither `Host` nor
+/// `X-Forwarded-Host` on, every request looks addressed to another name, and
+/// without this the browser would bounce between the two until it gave up.
+Uri? loginRelayTarget({
+  required String appOrigin,
+  required bool? addressedToApp,
+  required bool relayed,
+}) {
+  if (relayed || appOrigin.isEmpty || addressedToApp != false) return null;
+  return Uri.parse('$appOrigin/auth/login?$loginRelayedParameter=1');
 }
 
 /// Whether the sign-in flow cookie [cookie] belongs to the callback's [state].

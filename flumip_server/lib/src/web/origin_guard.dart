@@ -179,6 +179,31 @@ class OriginPolicy {
     final first = header.split(',').first.trim();
     return first.isEmpty ? null : first;
   }
+
+  /// Whether a request with these `Host` and `X-Forwarded-Host` headers was
+  /// addressed to [appOrigin], by the same comparison [judge] uses: either
+  /// header naming its host and port is enough.
+  ///
+  /// Null when that cannot be told: no app origin, one that does not parse, or
+  /// neither header. Callers must treat null as "do nothing", never as "no".
+  static bool? addressedTo(
+    String appOrigin, {
+    String? host,
+    String? forwardedHost,
+  }) {
+    if (appOrigin.trim().isEmpty) return null;
+    final Uri origin;
+    try {
+      origin = Uri.parse(appOrigin.trim().toLowerCase());
+    } on FormatException {
+      return null;
+    }
+    if (!origin.hasScheme || origin.host.isEmpty) return null;
+    final forwarded = _firstListValue(forwardedHost);
+    final hasHost = host != null && host.trim().isNotEmpty;
+    if (!hasHost && forwarded == null) return null;
+    return _sameAuthority(origin, host) || _sameAuthority(origin, forwarded);
+  }
 }
 
 /// [raw] as a canonical origin — lowercase `scheme://host[:port]` with the
@@ -269,6 +294,13 @@ class OriginGuard {
       return '';
     }
   }
+
+  /// [OriginPolicy.addressedTo] for [request] and the configured public URL.
+  bool? addressedToApp(Request request) => OriginPolicy.addressedTo(
+    _appOrigin(),
+    host: _header(request.headers, HeaderName.host),
+    forwardedHost: _header(request.headers, 'x-forwarded-host'),
+  );
 
   /// The verdict for [request].
   OriginVerdict judge(Request request) {

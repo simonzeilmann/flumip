@@ -1,3 +1,4 @@
+import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/settings/admin_settings_form.dart';
 import 'package:flumip_flutter/settings/settings_form.dart';
 import 'package:flumip_flutter/ui/theme.dart';
@@ -15,9 +16,11 @@ Future<SettingsForm> pumpForm(
   WidgetTester tester, {
   bool mailActive = false,
   bool loginRequired = false,
-  bool demoMode = false,
+  bool publicMode = false,
   bool smtpPasswordConfigured = false,
   bool settingsPasswordIsDefault = false,
+  bool signedInAsAdmin = false,
+  AuthAdminStatusDto? authStatus,
   VoidCallback? onSendTestMail,
 }) async {
   final form = SettingsForm();
@@ -26,7 +29,7 @@ Future<SettingsForm> pumpForm(
     settingsFixture(
       mailActive: mailActive,
       loginRequired: loginRequired,
-      demoMode: demoMode,
+      publicMode: publicMode,
     ),
   );
 
@@ -40,9 +43,10 @@ Future<SettingsForm> pumpForm(
       home: Scaffold(
         body: AdminSettingsForm(
           form: form,
-          authStatus: null,
+          authStatus: authStatus,
           smtpPasswordConfigured: smtpPasswordConfigured,
           settingsPasswordIsDefault: settingsPasswordIsDefault,
+          signedInAsAdmin: signedInAsAdmin,
           onChanged: () {},
           onTestConnection: () {},
           onSendTestMail: onSendTestMail ?? () {},
@@ -133,26 +137,123 @@ void main() {
     });
   });
 
-  group('demo mode', () {
-    testWidgets('the retention field appears only when demo mode is on', (
+  group('public instance', () {
+    final secretStored = AuthAdminStatusDto(
+      secretConfigured: true,
+      envOverrides: const [],
+    );
+
+    SwitchListTile publicSwitch(WidgetTester tester) =>
+        tester.widget(find.widgetWithText(SwitchListTile, 'Public mode'));
+
+    testWidgets('the retention field appears only when public mode is on', (
       tester,
     ) async {
-      await pumpForm(tester, demoMode: false);
-      expect(find.text('Keep projects for (hours)'), findsNothing);
+      await pumpForm(tester, publicMode: false);
+      expect(find.text("Keep a visitor's project for (hours)"), findsNothing);
 
-      await pumpForm(tester, demoMode: true);
-      expect(find.text('Keep projects for (hours)'), findsOneWidget);
+      await pumpForm(tester, publicMode: true);
+      expect(find.text("Keep a visitor's project for (hours)"), findsOneWidget);
     });
 
-    testWidgets('⚠️ it says which way the setting bites', (tester) async {
+    testWidgets('⚠️ it says which way the retention bites', (tester) async {
       // Raising it reprieves projects already queued for deletion; lowering it
       // cannot pull an existing deadline forward, because nothing wakes up
       // earlier than the time it was given.
-      await pumpForm(tester, demoMode: true);
+      await pumpForm(tester, publicMode: true);
       expect(
         find.textContaining('Lowering it applies to new projects only'),
         findsOneWidget,
       );
+    });
+
+    testWidgets('there is no demo mode any more', (tester) async {
+      await pumpForm(tester);
+      expect(find.text('Demo mode'), findsNothing);
+    });
+
+    testWidgets('cannot be switched on with the settings password', (
+      tester,
+    ) async {
+      // A public server refuses the password, so whoever switched it on that
+      // way would be locked out of this tab.
+      await pumpForm(tester, loginRequired: true, authStatus: secretStored);
+
+      expect(publicSwitch(tester).onChanged, isNull);
+      expect(
+        find.textContaining('Sign in as an administrator'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('cannot be switched on while sign-in is not set up', (
+      tester,
+    ) async {
+      final form = await pumpForm(tester, signedInAsAdmin: true);
+      form.oidcIssuer.clear();
+      form.oidcClientId.clear();
+      form.oidcAdminEmails.clear();
+      await tester.pump();
+
+      expect(publicSwitch(tester).onChanged, isNull);
+      expect(
+        find.textContaining(
+          'Missing: the issuer URL, the client ID, the client secret, '
+          'an administrator address.',
+        ),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('can be switched on once it is, as the fields are typed', (
+      tester,
+    ) async {
+      // Rebuilt from the text fields, not only when a switch moves: the last
+      // missing piece is typed, not toggled.
+      final form = await pumpForm(
+        tester,
+        loginRequired: true,
+        signedInAsAdmin: true,
+        authStatus: secretStored,
+      );
+      form.oidcAdminEmails.clear();
+      await tester.pump();
+      expect(publicSwitch(tester).onChanged, isNull);
+      expect(find.textContaining('an administrator address'), findsOneWidget);
+
+      form.oidcAdminEmails.text = 'boss@example.com';
+      await tester.pump();
+      expect(publicSwitch(tester).onChanged, isNotNull);
+      expect(find.textContaining('Missing:'), findsNothing);
+    });
+
+    testWidgets('a secret typed but not yet saved counts', (tester) async {
+      // The save sends the secret before the settings, so the server sees it.
+      final form = await pumpForm(tester, signedInAsAdmin: true);
+      expect(publicSwitch(tester).onChanged, isNull);
+
+      form.oidcClientSecret.text = 's3cret';
+      await tester.pump();
+      expect(publicSwitch(tester).onChanged, isNotNull);
+    });
+
+    testWidgets('can always be switched off', (tester) async {
+      // The way out of a public instance whose sign-in has gone wrong.
+      final form = await pumpForm(tester, publicMode: true);
+      form.oidcClientId.clear();
+      await tester.pump();
+
+      expect(publicSwitch(tester).onChanged, isNotNull);
+      expect(find.textContaining('Missing:'), findsNothing);
+    });
+
+    testWidgets('keeps the sign-in fields on show with sign-in optional', (
+      tester,
+    ) async {
+      // Administrators still sign in on a public instance, so the provider is
+      // still in use when "Require sign-in" is off.
+      await pumpForm(tester, loginRequired: false, publicMode: true);
+      expect(find.text('OIDC issuer'), findsOneWidget);
     });
   });
 

@@ -14,7 +14,7 @@ import 'sso_settings.dart';
 ///
 /// Takes the [SettingsForm] it writes into and calls [onChanged] whenever a
 /// switch moves, because a switch changes which fields are shown — mail
-/// collapses when it is off, and so does the SSO block and the demo retention.
+/// collapses when it is off, and so do the SSO block and the public instance.
 ///
 /// No `client` and no state of its own, so it can be pumped in a test. The tab
 /// keeps everything that talks to the server.
@@ -25,6 +25,7 @@ class AdminSettingsForm extends StatelessWidget {
     required this.authStatus,
     required this.smtpPasswordConfigured,
     required this.settingsPasswordIsDefault,
+    this.signedInAsAdmin = false,
     required this.onChanged,
     required this.onTestConnection,
     required this.onSendTestMail,
@@ -50,6 +51,11 @@ class AdminSettingsForm extends StatelessWidget {
   /// reason as [smtpPasswordConfigured]: only a hash is stored, so the form
   /// cannot see the password and work it out.
   final bool settingsPasswordIsDefault;
+
+  /// Whether this tab was opened by an administrator who signed in, rather than
+  /// with the settings password. Public mode can only be switched on by one;
+  /// see [publicModeBlocker].
+  final bool signedInAsAdmin;
 
   final VoidCallback onChanged;
   final VoidCallback onTestConnection;
@@ -269,7 +275,9 @@ class AdminSettingsForm extends StatelessWidget {
           onChanged();
         },
       ),
-      if (form.loginRequired)
+      // Also on a public instance with "Require sign-in" off: signing in is
+      // still how administrators get in there, so the fields are still in use.
+      if (form.loginRequired || form.publicMode)
         // ⚠️ Not const: authStatus arrives asynchronously, and a const-elided
         // widget would never show the env-override markers.
         SsoSettings(
@@ -288,11 +296,11 @@ class AdminSettingsForm extends StatelessWidget {
     ],
   );
 
-  /// The settings password and demo mode.
+  /// The settings password.
   ///
-  /// These two had no heading at all before — the password field sat between the
-  /// sign-in block and a "Demo mode" checkbox, with nothing saying what either
-  /// was for.
+  /// It had no heading at all before — the password field sat between the
+  /// sign-in block and a "Demo mode" checkbox (retired since; public mode
+  /// replaced it), with nothing saying what either was for.
   FormSection _security(BuildContext context) => FormSection(
     title: 'Security',
     children: [
@@ -338,57 +346,38 @@ class AdminSettingsForm extends StatelessWidget {
             ],
           ),
         ),
-      SwitchListTile(
-        value: form.demoMode,
-        title: const Text('Demo mode'),
-        subtitle: const Text('Projects are deleted automatically.'),
-        contentPadding: EdgeInsets.zero,
-        onChanged: (value) {
-          form.demoMode = value;
-          onChanged();
-        },
-      ),
-      // Also the initial window on a public instance, which implies demo mode.
-      if (form.demoMode || form.publicMode)
-        ResponsiveRow(
-          minChildWidth: 220,
-          flex: const [1, 2],
-          children: [
-            TextField(
-              controller: form.demoRetentionHours,
-              keyboardType: TextInputType.number,
-              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-              decoration: const InputDecoration(
-                labelText: 'Keep projects for (hours)',
-                helperText: '48 is two days, 168 a week.',
-              ),
-            ),
-            // ⚠️ Says plainly which way the setting bites. Raising it reprieves
-            // projects already queued for deletion; lowering it cannot pull an
-            // existing deadline forward, because nothing wakes up earlier than
-            // the time it was given.
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: Text(
-                'Raising this spares projects already scheduled for '
-                'deletion. Lowering it applies to new projects only.',
-                style: context.text.bodySmall?.copyWith(
-                  color: context.colours.onSurfaceVariant,
-                ),
-              ),
-            ),
-          ],
-        ),
     ],
   );
 
   /// Public mode, and everything a public instance needs that an internal one
   /// does not. See docs/public-instance.md.
-  FormSection _publicInstance(BuildContext context) {
+  ///
+  /// Rebuilt as the sign-in fields are typed into, not only when a switch
+  /// moves: they decide whether the public mode switch can be turned on.
+  Widget _publicInstance(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      form.oidcIssuer,
+      form.oidcClientId,
+      form.oidcClientSecret,
+      form.oidcAdminEmails,
+    ]),
+    builder: (context, _) => _publicInstanceSection(context),
+  );
+
+  FormSection _publicInstanceSection(BuildContext context) {
     // Set in the environment: shown, but not editable, like the sign-in fields
     // the environment overrides — a value saved here would silently do nothing.
     final fromEnv =
         authStatus?.envOverrides.contains('FLUMIP_PUBLIC_MODE') ?? false;
+    // Only ever stops it being switched *on*: switching off is the way out of
+    // a public instance whose sign-in has gone wrong, and has to stay open.
+    final blocker = fromEnv || form.publicMode
+        ? null
+        : publicModeBlocker(
+            form: form,
+            authStatus: authStatus,
+            signedInAsAdmin: signedInAsAdmin,
+          );
     return FormSection(
       title: 'Public instance',
       children: [
@@ -400,20 +389,71 @@ class AdminSettingsForm extends StatelessWidget {
                 ? 'Set by FLUMIP_PUBLIC_MODE in the environment.'
                 : 'Anyone can use this server without an account. Visitors '
                       'accept a notice and see only their own projects, which '
-                      'are deleted automatically. Saving this needs you to be '
-                      'signed in as an administrator: afterwards the settings '
-                      'password no longer opens this tab.',
+                      'are deleted automatically. Administrators sign in: the '
+                      'settings password no longer opens this tab.',
           ),
           isThreeLine: true,
           contentPadding: EdgeInsets.zero,
-          onChanged: fromEnv
+          onChanged: fromEnv || blocker != null
               ? null
               : (value) {
                   form.publicMode = value;
                   onChanged();
                 },
         ),
+        if (blocker != null)
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Icon(
+                Icons.lock_outline,
+                size: 18,
+                color: context.colours.onSurfaceVariant,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  blocker,
+                  style: context.text.bodySmall?.copyWith(
+                    color: context.colours.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
         if (form.publicMode) ...[
+          ResponsiveRow(
+            minChildWidth: 220,
+            flex: const [1, 2],
+            children: [
+              TextField(
+                controller: form.projectRetentionHours,
+                keyboardType: TextInputType.number,
+                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                decoration: const InputDecoration(
+                  labelText: "Keep a visitor's project for (hours)",
+                  helperMaxLines: 2,
+                  helperText:
+                      '48 is two days, 168 a week. Also what each "Keep longer" '
+                      'adds.',
+                ),
+              ),
+              // ⚠️ Says plainly which way the setting bites. Raising it
+              // reprieves projects already queued for deletion; lowering it
+              // cannot pull an existing deadline forward, because nothing wakes
+              // up earlier than the time it was given.
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Text(
+                  'Raising this spares projects already scheduled for '
+                  'deletion. Lowering it applies to new projects only.',
+                  style: context.text.bodySmall?.copyWith(
+                    color: context.colours.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            ],
+          ),
           ResponsiveRow(
             minChildWidth: 220,
             children: [
@@ -532,4 +572,41 @@ class AdminSettingsForm extends StatelessWidget {
     autocorrect: false,
     decoration: InputDecoration(labelText: label),
   );
+}
+
+/// Why public mode cannot be switched on yet, or null when it can.
+///
+/// What the server refuses in `SettingsEndpoint.updateSettings`, said on the
+/// switch rather than discovered at Save. A public server refuses the settings
+/// password, so single sign-on is the only way back into Settings: the caller
+/// has to have come in that way, and nothing an administrator needs to sign in
+/// may be missing. A field an environment variable supplies counts as filled,
+/// as it does on the server; a client secret counts once one is stored or typed.
+///
+/// The server still decides — this only spares the round trip.
+String? publicModeBlocker({
+  required SettingsForm form,
+  required AuthAdminStatusDto? authStatus,
+  required bool signedInAsAdmin,
+}) {
+  if (!signedInAsAdmin) {
+    return 'Sign in as an administrator to switch this on. A public server '
+        'no longer accepts the settings password, so signing in is the only '
+        'way back into this tab.';
+  }
+  bool filled(TextEditingController field, String envName) =>
+      field.text.trim().isNotEmpty ||
+      (authStatus?.envOverrides.contains(envName) ?? false);
+  final missing = [
+    if (!filled(form.oidcIssuer, 'FLUMIP_OIDC_ISSUER')) 'the issuer URL',
+    if (!filled(form.oidcClientId, 'FLUMIP_OIDC_CLIENT_ID')) 'the client ID',
+    if (form.oidcClientSecret.text.trim().isEmpty &&
+        !(authStatus?.secretConfigured ?? false))
+      'the client secret',
+    if (!filled(form.oidcAdminEmails, 'FLUMIP_OIDC_ADMIN_EMAILS'))
+      'an administrator address',
+  ];
+  if (missing.isEmpty) return null;
+  return 'Set up sign-in before switching this on, because it is how '
+      'administrators get in. Missing: ${missing.join(', ')}.';
 }

@@ -5,7 +5,11 @@ import 'package:flumip_server/src/services/settings_service.dart';
 import 'package:flumip_server/src/generated/future_calls.dart';
 import 'package:serverpod/serverpod.dart';
 
-/// Deletes a project once its demo window has elapsed.
+/// Deletes a guest's project on a public instance once its window has elapsed.
+///
+/// Was `DemoModeCleanupFutureCall`, from when a separate demo mode deleted
+/// every project. Migration `20261127210430547` renames the calls already
+/// queued under the old name, as `20260806200647661` did for the one before.
 ///
 /// ⚠️ Registered by the **generated** scheduler, like every other future call
 /// here. It used to be the one holdout on Serverpod's legacy identifier-based
@@ -19,19 +23,21 @@ import 'package:serverpod/serverpod.dart';
 /// deliberately left unguarded: `run` re-reads the settings, re-derives the
 /// retention window, and wraps the project reload in a try/catch, so a second
 /// delivery finds the project already gone and returns after logging.
-class DemoModeCleanupFutureCall extends FutureCall<Project> {
+class ProjectCleanupFutureCall extends FutureCall<Project> {
   final projectService = sl<ProjectService>();
   final settingsService = sl<SettingsService>();
 
   Future<void> run(Session session, Project object) async {
     session.log(
-      "Deleting project if demo mode is still active: ${object.id}",
+      "Deleting project if it is still due for deletion: ${object.id}",
       level: LogLevel.info,
     );
+    // Public mode switched off since this was scheduled: nothing is deleted
+    // automatically any more. Not rescheduled — the project would only be kept
+    // again if public mode came back, and `setKeptIndefinitely` or `setOwner`
+    // schedule a fresh call whenever a project gains a deadline.
+    if (!projectsExpire) return;
     final settings = await settingsService.getSettings(session);
-
-    // Public mode implies demo-mode deletion; see `projectsExpire`.
-    if (!projectsExpire(settings)) return;
 
     final Project project;
     try {
@@ -54,10 +60,10 @@ class DemoModeCleanupFutureCall extends FutureCall<Project> {
       return;
     }
 
-    // A signed-in user's project on a public instance; see `projectExpires`.
+    // A signed-in user's project; see `projectExpires`.
     // Not rescheduled either: `setOwner` schedules a new call if it is handed
     // to a guest.
-    if (!projectExpires(project, settings)) {
+    if (!projectExpires(project)) {
       session.log(
         "Project ${project.id} is not deleted automatically; not deleting it.",
         level: LogLevel.info,
@@ -88,10 +94,7 @@ class DemoModeCleanupFutureCall extends FutureCall<Project> {
     }
 
     await projectService.deleteProject(session, object.id!);
-    session.log(
-      "Deleted project in demo mode: ${object.id}",
-      level: LogLevel.info,
-    );
+    session.log("Deleted expired project: ${object.id}", level: LogLevel.info);
   }
 
   /// Puts the call back for the remaining window.
@@ -102,7 +105,7 @@ class DemoModeCleanupFutureCall extends FutureCall<Project> {
   ) async {
     await session.serverpod.futureCalls
         .callWithDelay(remaining, identifier: project.folderName)
-        .demoModeCleanup
+        .projectCleanup
         .run(project);
   }
 }

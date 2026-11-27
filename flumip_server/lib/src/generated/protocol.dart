@@ -1273,14 +1273,7 @@ class Protocol extends _is.DatabaseSerializationManager
           columnDefault: 'serial',
         ),
         _isp.ColumnDefinition(
-          name: 'demoMode',
-          columnType: _isp.ColumnType.boolean,
-          isNullable: false,
-          dartType: 'bool',
-          columnDefault: 'false',
-        ),
-        _isp.ColumnDefinition(
-          name: 'demoModeRetentionHours',
+          name: 'projectRetentionHours',
           columnType: _isp.ColumnType.bigint,
           isNullable: false,
           dartType: 'int',

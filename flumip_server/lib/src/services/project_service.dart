@@ -29,29 +29,29 @@ const projectNameMaxLength = 100;
 /// C0 and C1 control characters, line breaks and tabs among them.
 final _controlCharacter = RegExp(r'[\x00-\x1F\x7F-\x9F  ]');
 
-/// Whether projects on this server are deleted automatically: demo mode, or a
-/// public instance, which implies it.
+/// Whether projects on this server are deleted automatically at all: only on a
+/// public instance.
 ///
 /// Whether a particular project goes is [projectExpires].
-bool projectsExpire(Settings settings) => settings.demoMode || authz.isPublic;
+bool get projectsExpire => authz.isPublic;
 
 /// Whether [project] is deleted automatically, leaving aside
 /// [Project.keptIndefinitely].
 ///
-/// On a public instance only guests' projects are, and [Project.expires] is the
-/// record of which those are: stamped when a guest creates the project, left
-/// null when a signed-in user does (see [newProjectExpires]). A guest's project
-/// keeps its date after the guest's identity is cleaned up and the owner goes,
-/// which is what still deletes it then. Demo mode changes nothing there.
+/// Only on a public instance, and there only guests' projects, of which
+/// [Project.expires] is the record: stamped when a guest creates the project,
+/// left null when a signed-in user does (see [newProjectExpires]). A guest's
+/// project keeps its date after the guest's identity is cleaned up and the
+/// owner goes, which is what still deletes it then.
 ///
-/// Elsewhere it is demo mode, for every project, and a null [Project.expires]
-/// falls back to the retention window; see [deletionDeadline].
-bool projectExpires(Project project, Settings settings) =>
-    authz.isPublic ? project.expires != null : settings.demoMode;
+/// ⚠️ Not a public instance means kept, whatever [Project.expires] says. The
+/// retired demo mode stamped a date on every project, and those stay in the
+/// column of an install that had it on; they mean nothing there.
+bool projectExpires(Project project) =>
+    authz.isPublic && project.expires != null;
 
 /// Whether a project [creator] makes now is given a deletion date.
-bool newProjectExpires(Principal creator, Settings settings) =>
-    authz.isPublic ? creator.isGuest : settings.demoMode;
+bool newProjectExpires(Principal creator) => authz.isPublic && creator.isGuest;
 
 /// The end of the day [moment] falls in: the first midnight, in the server's
 /// own time zone, at or after it.
@@ -71,14 +71,14 @@ DateTime endOfDay(DateTime moment) {
 /// When [project] is due to be deleted, assuming [projectExpires]: always a
 /// midnight, the end of the project's last day.
 ///
-/// [Project.expires] where it is set, but never earlier than the end of the day
-/// [Project.created] plus the current retention window falls in. That floor
-/// keeps the rule this had before the column existed: **raising** the window
-/// spares projects that are already scheduled, while lowering it cannot pull a
-/// deletion forward. It is also the whole answer for a project from before
-/// [Project.expires] existed, where the column is null.
+/// [Project.expires], but never earlier than the end of the day
+/// [Project.created] plus the current retention window falls in. That floor is
+/// what makes **raising** the window spare projects that are already scheduled,
+/// while lowering it cannot pull a deletion forward.
 DateTime deletionDeadline(Project project, Settings settings) {
-  final floor = endOfDay(project.created.toUtc().add(demoRetention(settings)));
+  final floor = endOfDay(
+    project.created.toUtc().add(projectRetention(settings)),
+  );
   final expires = project.expires?.toUtc();
   return expires != null && expires.isAfter(floor) ? expires : floor;
 }
@@ -317,11 +317,11 @@ class ProjectService {
       name: name,
       created: now,
       // What the tile shows as "Deleted on". The cleanup call scheduled below
-      // is what actually deletes it, and reads this when it fires. On a public
-      // instance it is also what decides *whether* it goes: a signed-in user's
-      // project gets none and is kept.
-      expires: newProjectExpires(who, settings)
-          ? endOfDay(now.add(demoRetention(settings)))
+      // is what actually deletes it, and reads this when it fires. It is also
+      // what decides *whether* it goes: only a guest's project on a public
+      // instance gets one, and everybody else's is kept.
+      expires: newProjectExpires(who)
+          ? endOfDay(now.add(projectRetention(settings)))
           : null,
       description: description,
       folderName: folderName,
@@ -346,13 +346,19 @@ class ProjectService {
     );
     var project = await Project.db.insertRow(session, projectRow);
 
-    // Scheduled whether or not demo mode is on, because the flag is read again
-    // when the call fires — so switching demo mode on later still sweeps
-    // projects created before it.
-    await session.serverpod.futureCalls
-        .callWithDelay(demoRetention(settings), identifier: project.folderName)
-        .demoModeCleanup
-        .run(project);
+    // Only for a project that has a date. Every other one is kept, and stays
+    // kept if public mode is switched on later, so a call would only fire to
+    // find nothing to do. `setOwner` and `setKeptIndefinitely` schedule one
+    // when a project gains a date.
+    if (project.expires != null) {
+      await session.serverpod.futureCalls
+          .callWithDelay(
+            projectRetention(settings),
+            identifier: project.folderName,
+          )
+          .projectCleanup
+          .run(project);
+    }
     session.log("Project created with ID: ${project.id}", level: LogLevel.info);
     return project;
   }
@@ -685,13 +691,13 @@ class ProjectService {
   /// The caller is responsible for the access check.
   ///
   /// \throws [ArgumentException] if this project is not deleted
-  ///   automatically — nothing on this server is, or it belongs to a signed-in
-  ///   user on a public instance.
+  ///   automatically — this is not a public instance, or the project belongs
+  ///   to a signed-in user.
   Future<Project> extendProject(Session session, int id) async {
     final project = await getProject(session, id);
     final settings = await SettingsService().getSettings(session);
     if (project.keptIndefinitely) return project;
-    if (!projectExpires(project, settings)) {
+    if (!projectExpires(project)) {
       throw ArgumentException(
         message:
             'This project is not deleted automatically, so there is nothing '
@@ -703,7 +709,7 @@ class ProjectService {
     final cap = endOfDay(
       project.created.toUtc().add(maxProjectLifetime(settings)),
     );
-    var target = endOfDay(deadline.add(demoRetention(settings)));
+    var target = endOfDay(deadline.add(projectRetention(settings)));
     if (target.isAfter(cap)) target = cap;
     if (!target.isAfter(deadline)) return project;
 
@@ -724,8 +730,9 @@ class ProjectService {
   /// project's call stops rescheduling itself when it fires, so there may be
   /// none left to find the new deadline.
   ///
-  /// A signed-in user's project on a public instance has no deadline to
-  /// restart, and clearing the flag leaves it kept; see [projectExpires].
+  /// A project with no deadline to restart — a signed-in user's, or any on an
+  /// instance that is not public — stays kept when the flag is cleared, and
+  /// gets no call; see [projectExpires].
   ///
   /// The caller is responsible for the check — administrators only.
   Future<Project> setKeptIndefinitely(
@@ -736,9 +743,9 @@ class ProjectService {
     final project = await getProject(session, id);
     final settings = await SettingsService().getSettings(session);
     project.keptIndefinitely = kept;
-    if (!kept && projectExpires(project, settings)) {
+    if (!kept && projectExpires(project)) {
       project.expires = endOfDay(
-        DateTime.now().toUtc().add(demoRetention(settings)),
+        DateTime.now().toUtc().add(projectRetention(settings)),
       );
     }
     final updated = await Project.db.updateRow(session, project);
@@ -748,7 +755,7 @@ class ProjectService {
       if (folderName != null && folderName.isNotEmpty) {
         await session.serverpod.futureCalls.cancel(folderName);
       }
-    } else {
+    } else if (projectExpires(updated)) {
       await _rescheduleCleanup(session, updated, settings);
     }
     session.log(
@@ -1040,7 +1047,7 @@ class ProjectService {
       } else if (project.expires == null) {
         restarted = await SettingsService().getSettings(session);
         project.expires = endOfDay(
-          DateTime.now().toUtc().add(demoRetention(restarted)),
+          DateTime.now().toUtc().add(projectRetention(restarted)),
         );
       }
     }
@@ -1069,7 +1076,7 @@ class ProjectService {
           ).difference(DateTime.now().toUtc()),
           identifier: folderName,
         )
-        .demoModeCleanup
+        .projectCleanup
         .run(project);
   }
 

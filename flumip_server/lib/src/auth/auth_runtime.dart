@@ -347,6 +347,20 @@ class AuthRuntime {
   ///
   /// `loadCustomPasswords` in `server.dart` registers the alias, which reads
   /// [AuthEnv.clientSecret] and falls back to `config/passwords.yaml`.
+  /// The configuration [settings] would resolve to if they were stored, with
+  /// the environment and the client secret as they are now.
+  ///
+  /// Lets a save be checked before it is written. [settings] has to carry the
+  /// stored [Settings.oidcClientSecret] where that is meant to count: it is
+  /// `serverOnly`, so one that came from the app has none.
+  AuthConfig resolveFor(Session session, Settings settings) =>
+      AuthConfig.resolve(
+        settings: settings,
+        env: environment,
+        clientSecret: _configuredClientSecret(),
+        serverpodConfig: session.server.serverpod.config,
+      );
+
   String? _configuredClientSecret() {
     try {
       return Serverpod.instance.getPassword('oidcClientSecret');

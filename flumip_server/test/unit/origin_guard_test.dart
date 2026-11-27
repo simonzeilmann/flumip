@@ -369,6 +369,106 @@ void main() {
     });
   });
 
+  group('OriginPolicy.addressedTo', () {
+    const app = 'https://app.mips.example.org';
+
+    test('the public host, with or without its default port', () {
+      expect(
+        OriginPolicy.addressedTo(app, host: 'app.mips.example.org'),
+        isTrue,
+      );
+      expect(
+        OriginPolicy.addressedTo(app, host: 'APP.mips.example.org:443'),
+        isTrue,
+      );
+    });
+
+    test('another name for the same server is not the public host', () {
+      expect(OriginPolicy.addressedTo(app, host: 'mips.example.org'), isFalse);
+      expect(OriginPolicy.addressedTo(app, host: '10.0.0.5:9082'), isFalse);
+      expect(
+        OriginPolicy.addressedTo(app, host: 'app.mips.example.org:9082'),
+        isFalse,
+      );
+    });
+
+    test('X-Forwarded-Host counts, first value only', () {
+      expect(
+        OriginPolicy.addressedTo(
+          app,
+          host: '127.0.0.1:9082',
+          forwardedHost: 'app.mips.example.org, proxy.internal',
+        ),
+        isTrue,
+      );
+      expect(
+        OriginPolicy.addressedTo(
+          app,
+          host: '127.0.0.1:9082',
+          forwardedHost: 'mips.example.org',
+        ),
+        isFalse,
+      );
+    });
+
+    test('unknown, never "no", when it cannot be told', () {
+      expect(OriginPolicy.addressedTo('', host: 'mips.example.org'), isNull);
+      expect(OriginPolicy.addressedTo('not a url', host: 'x'), isNull);
+      expect(OriginPolicy.addressedTo(app), isNull);
+      expect(
+        OriginPolicy.addressedTo(app, host: ' ', forwardedHost: ''),
+        isNull,
+      );
+    });
+  });
+
+  group('loginRelayTarget', () {
+    const app = 'https://app.mips.example.org';
+
+    test('another name moves to the public URL, marked as moved', () {
+      expect(
+        loginRelayTarget(appOrigin: app, addressedToApp: false, relayed: false),
+        Uri.parse('$app/auth/login?$loginRelayedParameter=1'),
+      );
+    });
+
+    test('a public URL with a path keeps it', () {
+      expect(
+        loginRelayTarget(
+          appOrigin: 'https://example.org/mips',
+          addressedToApp: false,
+          relayed: false,
+        ),
+        Uri.parse('https://example.org/mips/auth/login?relayed=1'),
+      );
+    });
+
+    test('the public URL itself starts the flow', () {
+      expect(
+        loginRelayTarget(appOrigin: app, addressedToApp: true, relayed: false),
+        isNull,
+      );
+    });
+
+    test('unknown starts the flow, as before', () {
+      expect(
+        loginRelayTarget(appOrigin: app, addressedToApp: null, relayed: false),
+        isNull,
+      );
+      expect(
+        loginRelayTarget(appOrigin: '', addressedToApp: false, relayed: false),
+        isNull,
+      );
+    });
+
+    test('never twice: a proxy hiding the host must not loop', () {
+      expect(
+        loginRelayTarget(appOrigin: app, addressedToApp: false, relayed: true),
+        isNull,
+      );
+    });
+  });
+
   test('security headers carry no script policy', () {
     // A script CSP would need a project of its own for a Flutter web build.
     expect(

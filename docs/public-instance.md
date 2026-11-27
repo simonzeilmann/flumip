@@ -101,9 +101,13 @@ So the order matters:
    available for administrators either way: the **Administrator sign-in** link
    is on the entry notice and in the app bar.
 
-Step 3 is refused unless you are signed in as an administrator. That check is
-deliberate: being signed in proves the way back into Settings works before you
-need it.
+The **Public mode** switch stays greyed out until this is done, and says what
+is missing. It needs you to be signed in as an administrator, and the issuer URL,
+client ID, client secret and at least one administrator address to be filled in
+(here or in the environment). Being signed in proves the way back into Settings
+works before you need it. The server checks the same thing when you save, and
+also refuses to clear any of those fields, or the client secret, while public
+mode is on. Switching public mode off is always allowed.
 
 You can also set `FLUMIP_PUBLIC_MODE=true` in the environment
 (`/etc/flumip/flumip.env`, or `.env` beside `compose.yaml` with Docker). It
@@ -122,11 +126,11 @@ they expire.
 
 ## Settings
 
-All in **Settings → Public instance**, except the first.
+All in **Settings → Public instance**, shown once **Public mode** is on.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
-| Keep projects for (hours), under **Security** | 48 | How long a guest's new project lives, rounded up to the end of that day. Public mode implies demo-mode deletion, and this is its window. It is also what each **Keep longer** adds. |
+| Keep a visitor's project for (hours) | 48 | How long a guest's new project lives, rounded up to the end of that day. It is also what each **Keep longer** adds. |
 | Longest a project can be kept (days) | 14 | How far **Keep longer** can push a deletion, counted from creation. Never shorter than the window above. Also how long a guest's cookie lasts between visits. |
 | Projects per visitor | 10 | How many projects one guest may have at a time. 0 means no limit. Administrators and signed-in users are not counted. |
 | Largest SNP file a visitor can upload (MB) | 10 | Applies to the VCF and the index separately. 0 means guests cannot add SNP sets. |
@@ -152,7 +156,12 @@ waiting at a time, so one visitor cannot fill the queue ahead of everybody else.
 Only guests' projects expire. Whether a project does is decided when it is
 created: a guest's gets a deletion date, a signed-in user's doesn't and is kept
 until somebody deletes it. A guest's project keeps its date after the guest's
-identity is cleaned up. **Demo mode changes nothing on a public instance.**
+identity is cleaned up. Nothing expires on a server that is not public.
+
+FLUMIP used to have a separate **Demo mode** that deleted every project on any
+install. Public mode replaced it, and it has been removed. An install that had
+it on keeps its projects from then on; the deletion dates it stamped on them are
+ignored.
 
 An administrator who changes a project's **Owner** changes this too. Handing a
 guest's project to a signed-in user keeps it. Handing a project to a guest gives

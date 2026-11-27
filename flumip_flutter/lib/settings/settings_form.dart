@@ -64,7 +64,8 @@ class SettingsForm {
   /// hash and has nothing to load here.
   final newPassword = TextEditingController();
 
-  final demoRetentionHours = TextEditingController();
+  /// How long a visitor's project is kept on a public instance, in hours.
+  final projectRetentionHours = TextEditingController();
 
   final maxProjectLifetimeDays = TextEditingController();
   final guestMaxProjects = TextEditingController();
@@ -95,7 +96,6 @@ class SettingsForm {
   bool mailActive = false;
   bool startTLS = false;
   bool loginRequired = false;
-  bool demoMode = false;
   bool publicMode = false;
 
   /// Fills the form from what the server holds.
@@ -113,7 +113,7 @@ class SettingsForm {
     smtpPort.text = '${settings.smtpPort}';
     smtpUser.text = settings.smtpUser;
     smtpFrom.text = settings.smtpFrom;
-    demoRetentionHours.text = '${settings.demoModeRetentionHours}';
+    projectRetentionHours.text = '${settings.projectRetentionHours}';
     maxProjectLifetimeDays.text = '${settings.maxProjectLifetimeDays}';
     guestMaxProjects.text = '${settings.guestMaxProjects}';
     guestSnpMaxMegabytes.text = '${settings.guestSnpMaxMegabytes}';
@@ -137,7 +137,6 @@ class SettingsForm {
     mailActive = settings.mailActive;
     startTLS = settings.startTLS;
     loginRequired = settings.loginRequired;
-    demoMode = settings.demoMode;
     publicMode = settings.publicMode;
 
     // ⚠️ Cleared, never populated. The server does not send any of these three
@@ -171,10 +170,9 @@ class SettingsForm {
     smtpFrom: smtpFrom.text,
     startTLS: startTLS,
     loginRequired: loginRequired,
-    demoMode: demoMode,
     // The server clamps this to 1..8760, so a nonsense entry becomes the nearest
     // sane value rather than being rejected.
-    demoModeRetentionHours: int.tryParse(demoRetentionHours.text) ?? 48,
+    projectRetentionHours: int.tryParse(projectRetentionHours.text) ?? 48,
     publicMode: publicMode,
     // Clamped on the server like the retention above.
     maxProjectLifetimeDays: int.tryParse(maxProjectLifetimeDays.text) ?? 14,
@@ -221,7 +219,7 @@ class SettingsForm {
       smtpPassword,
       testMail,
       newPassword,
-      demoRetentionHours,
+      projectRetentionHours,
       maxProjectLifetimeDays,
       guestMaxProjects,
       guestSnpMaxMegabytes,

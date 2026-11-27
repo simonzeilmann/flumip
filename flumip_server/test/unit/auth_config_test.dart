@@ -578,4 +578,41 @@ void main() {
       );
     });
   });
+
+  group('missingForAdminSignIn', () {
+    test('names everything a fresh install lacks', () {
+      final config = AuthConfig.resolve(settings: storedSettings(), env: {});
+      expect(config.missingForAdminSignIn, [
+        'the issuer URL',
+        'the client ID',
+        'the client secret',
+        'an administrator address',
+      ]);
+    });
+
+    test('a working provider is not enough without an administrator', () {
+      final config = AuthConfig.resolve(
+        settings: storedSettings(
+          issuer: 'https://idp.example',
+          clientId: 'flumip',
+          clientSecret: 's3cret',
+        ),
+        env: {},
+      );
+      expect(config.missingForAdminSignIn, ['an administrator address']);
+    });
+
+    test('the environment can supply what Settings leaves empty', () {
+      final config = AuthConfig.resolve(
+        settings: storedSettings(),
+        env: {
+          AuthEnv.issuer: 'https://idp.example',
+          AuthEnv.clientId: 'flumip',
+          AuthEnv.adminEmails: 'boss@uni.example',
+        },
+        clientSecret: 'from-passwords-yaml',
+      );
+      expect(config.missingForAdminSignIn, isEmpty);
+    });
+  });
 }

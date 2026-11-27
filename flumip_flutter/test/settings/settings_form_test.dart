@@ -15,8 +15,8 @@ Settings settingsFixture({
   bool mailActive = true,
   bool startTLS = true,
   bool loginRequired = true,
-  bool demoMode = true,
-  int demoModeRetentionHours = 72,
+  bool publicMode = false,
+  int projectRetentionHours = 72,
   String oidcIssuer = 'https://id.example',
 }) => Settings(
   id: id,
@@ -36,8 +36,8 @@ Settings settingsFixture({
   smtpFrom: 'flumip@example',
   startTLS: startTLS,
   loginRequired: loginRequired,
-  demoMode: demoMode,
-  demoModeRetentionHours: demoModeRetentionHours,
+  publicMode: publicMode,
+  projectRetentionHours: projectRetentionHours,
   oidcIssuer: oidcIssuer,
   oidcClientId: 'flumip-web',
   oidcScopes: 'openid email profile',
@@ -79,8 +79,8 @@ void main() {
 
     test('an empty retention falls back to two days', () {
       form.load(settingsFixture());
-      form.demoRetentionHours.text = '';
-      expect(form.toSettings(id: 1).demoModeRetentionHours, 48);
+      form.projectRetentionHours.text = '';
+      expect(form.toSettings(id: 1).projectRetentionHours, 48);
     });
 
     test('⚠️ the OIDC fields are trimmed, and the paths are not', () {
@@ -154,14 +154,14 @@ void main() {
         mailActive: false,
         startTLS: true,
         loginRequired: false,
-        demoMode: true,
+        publicMode: true,
       ),
     );
 
     expect(form.mailActive, isFalse);
     expect(form.startTLS, isTrue);
     expect(form.loginRequired, isFalse);
-    expect(form.demoMode, isTrue);
+    expect(form.publicMode, isTrue);
 
     form.loginRequired = true;
     expect(form.toSettings(id: 1).loginRequired, isTrue);

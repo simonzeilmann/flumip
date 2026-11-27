@@ -26,7 +26,6 @@ class AuthEndpoint extends Endpoint {
     final runtime = sl<AuthRuntime>();
     final publicMode = runtime.config.publicMode;
     final settings = await sl<SettingsService>().getSettings(session);
-    final autoDelete = settings.demoMode || publicMode;
     final guestSnpBytes = publicMode ? guestSnpMaxBytes(settings) : null;
     return AuthConfigDto(
       // Show the sign-in button whenever signing in is possible, not only when
@@ -38,10 +37,10 @@ class AuthEndpoint extends Endpoint {
       publicNoticeText: publicMode ? settings.publicNoticeText : '',
       imprintUrl: settings.imprintUrl,
       privacyUrl: settings.privacyUrl,
-      projectRetentionHours: autoDelete
-          ? demoRetention(settings).inHours
+      projectRetentionHours: publicMode
+          ? projectRetention(settings).inHours
           : null,
-      maxProjectLifetimeHours: autoDelete
+      maxProjectLifetimeHours: publicMode
           ? maxProjectLifetime(settings).inHours
           : null,
       guestSnpMaxBytes: guestSnpBytes,
