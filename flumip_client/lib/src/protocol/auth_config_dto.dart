@@ -16,14 +16,41 @@ import 'package:serverpod_client/serverpod_client.dart' as _isc;
 ///
 /// Deliberately minimal and safe to serve unauthenticated: whether a sign-in is
 /// required at all, and what to put on the button. No table — transport only.
+///
+/// The public-mode fields are what the entry notice needs to draw itself before
+/// the visitor has any credential: they are all shown to every visitor anyway.
 abstract class AuthConfigDto
     implements _isc.SerializableModel, _isc.ProtocolSerialization {
-  AuthConfigDto._({bool? enabled, String? buttonLabel})
-    : enabled = enabled ?? false,
-      buttonLabel = buttonLabel ?? 'Sign in with SSO';
+  AuthConfigDto._({
+    bool? enabled,
+    String? buttonLabel,
+    bool? publicMode,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    this.projectRetentionHours,
+    this.maxProjectLifetimeHours,
+    this.guestSnpMaxBytes,
+    this.guestSnpRetentionDays,
+  }) : enabled = enabled ?? false,
+       buttonLabel = buttonLabel ?? 'Sign in with SSO',
+       publicMode = publicMode ?? false,
+       publicNoticeText = publicNoticeText ?? '',
+       imprintUrl = imprintUrl ?? '',
+       privacyUrl = privacyUrl ?? '';
 
-  factory AuthConfigDto({bool? enabled, String? buttonLabel}) =
-      _AuthConfigDtoImpl;
+  factory AuthConfigDto({
+    bool? enabled,
+    String? buttonLabel,
+    bool? publicMode,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? projectRetentionHours,
+    int? maxProjectLifetimeHours,
+    int? guestSnpMaxBytes,
+    int? guestSnpRetentionDays,
+  }) = _AuthConfigDtoImpl;
 
   factory AuthConfigDto.fromJson(Map<String, dynamic> jsonSerialization) {
     return AuthConfigDto(
@@ -31,6 +58,17 @@ abstract class AuthConfigDto
           ? null
           : _isc.BoolJsonExtension.fromJson(jsonSerialization['enabled']),
       buttonLabel: jsonSerialization['buttonLabel'] as String?,
+      publicMode: jsonSerialization['publicMode'] == null
+          ? null
+          : _isc.BoolJsonExtension.fromJson(jsonSerialization['publicMode']),
+      publicNoticeText: jsonSerialization['publicNoticeText'] as String?,
+      imprintUrl: jsonSerialization['imprintUrl'] as String?,
+      privacyUrl: jsonSerialization['privacyUrl'] as String?,
+      projectRetentionHours: jsonSerialization['projectRetentionHours'] as int?,
+      maxProjectLifetimeHours:
+          jsonSerialization['maxProjectLifetimeHours'] as int?,
+      guestSnpMaxBytes: jsonSerialization['guestSnpMaxBytes'] as int?,
+      guestSnpRetentionDays: jsonSerialization['guestSnpRetentionDays'] as int?,
     );
   }
 
@@ -38,16 +76,62 @@ abstract class AuthConfigDto
 
   String buttonLabel;
 
+  bool publicMode;
+
+  String publicNoticeText;
+
+  String imprintUrl;
+
+  String privacyUrl;
+
+  /// How long a new project is kept, in hours, or null when nothing on this
+  /// server is deleted automatically.
+  int? projectRetentionHours;
+
+  /// The furthest "Keep longer" can go, in hours after creation. Null exactly
+  /// when [projectRetentionHours] is.
+  int? maxProjectLifetimeHours;
+
+  /// The largest file a guest may upload as part of an SNP set, in bytes, or
+  /// null when guests cannot add SNP sets (or this is not a public instance).
+  int? guestSnpMaxBytes;
+
+  /// How long a guest's SNP set is kept, in days. Null exactly when
+  /// [guestSnpMaxBytes] is.
+  int? guestSnpRetentionDays;
+
   /// Returns a shallow copy of this [AuthConfigDto]
   /// with some or all fields replaced by the given arguments.
   @_isc.useResult
-  AuthConfigDto copyWith({bool? enabled, String? buttonLabel});
+  AuthConfigDto copyWith({
+    bool? enabled,
+    String? buttonLabel,
+    bool? publicMode,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? projectRetentionHours,
+    int? maxProjectLifetimeHours,
+    int? guestSnpMaxBytes,
+    int? guestSnpRetentionDays,
+  });
   @override
   Map<String, dynamic> toJson() {
     return {
       '__className__': 'AuthConfigDto',
       'enabled': enabled,
       'buttonLabel': buttonLabel,
+      'publicMode': publicMode,
+      'publicNoticeText': publicNoticeText,
+      'imprintUrl': imprintUrl,
+      'privacyUrl': privacyUrl,
+      if (projectRetentionHours != null)
+        'projectRetentionHours': projectRetentionHours,
+      if (maxProjectLifetimeHours != null)
+        'maxProjectLifetimeHours': maxProjectLifetimeHours,
+      if (guestSnpMaxBytes != null) 'guestSnpMaxBytes': guestSnpMaxBytes,
+      if (guestSnpRetentionDays != null)
+        'guestSnpRetentionDays': guestSnpRetentionDays,
     };
   }
 
@@ -57,6 +141,17 @@ abstract class AuthConfigDto
       '__className__': 'AuthConfigDto',
       'enabled': enabled,
       'buttonLabel': buttonLabel,
+      'publicMode': publicMode,
+      'publicNoticeText': publicNoticeText,
+      'imprintUrl': imprintUrl,
+      'privacyUrl': privacyUrl,
+      if (projectRetentionHours != null)
+        'projectRetentionHours': projectRetentionHours,
+      if (maxProjectLifetimeHours != null)
+        'maxProjectLifetimeHours': maxProjectLifetimeHours,
+      if (guestSnpMaxBytes != null) 'guestSnpMaxBytes': guestSnpMaxBytes,
+      if (guestSnpRetentionDays != null)
+        'guestSnpRetentionDays': guestSnpRetentionDays,
     };
   }
 
@@ -66,18 +161,68 @@ abstract class AuthConfigDto
   }
 }
 
+class _Undefined {}
+
 class _AuthConfigDtoImpl extends AuthConfigDto {
-  _AuthConfigDtoImpl({bool? enabled, String? buttonLabel})
-    : super._(enabled: enabled, buttonLabel: buttonLabel);
+  _AuthConfigDtoImpl({
+    bool? enabled,
+    String? buttonLabel,
+    bool? publicMode,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? projectRetentionHours,
+    int? maxProjectLifetimeHours,
+    int? guestSnpMaxBytes,
+    int? guestSnpRetentionDays,
+  }) : super._(
+         enabled: enabled,
+         buttonLabel: buttonLabel,
+         publicMode: publicMode,
+         publicNoticeText: publicNoticeText,
+         imprintUrl: imprintUrl,
+         privacyUrl: privacyUrl,
+         projectRetentionHours: projectRetentionHours,
+         maxProjectLifetimeHours: maxProjectLifetimeHours,
+         guestSnpMaxBytes: guestSnpMaxBytes,
+         guestSnpRetentionDays: guestSnpRetentionDays,
+       );
 
   /// Returns a shallow copy of this [AuthConfigDto]
   /// with some or all fields replaced by the given arguments.
   @_isc.useResult
   @override
-  AuthConfigDto copyWith({bool? enabled, String? buttonLabel}) {
+  AuthConfigDto copyWith({
+    bool? enabled,
+    String? buttonLabel,
+    bool? publicMode,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    Object? projectRetentionHours = _Undefined,
+    Object? maxProjectLifetimeHours = _Undefined,
+    Object? guestSnpMaxBytes = _Undefined,
+    Object? guestSnpRetentionDays = _Undefined,
+  }) {
     return AuthConfigDto(
       enabled: enabled ?? this.enabled,
       buttonLabel: buttonLabel ?? this.buttonLabel,
+      publicMode: publicMode ?? this.publicMode,
+      publicNoticeText: publicNoticeText ?? this.publicNoticeText,
+      imprintUrl: imprintUrl ?? this.imprintUrl,
+      privacyUrl: privacyUrl ?? this.privacyUrl,
+      projectRetentionHours: projectRetentionHours is int?
+          ? projectRetentionHours
+          : this.projectRetentionHours,
+      maxProjectLifetimeHours: maxProjectLifetimeHours is int?
+          ? maxProjectLifetimeHours
+          : this.maxProjectLifetimeHours,
+      guestSnpMaxBytes: guestSnpMaxBytes is int?
+          ? guestSnpMaxBytes
+          : this.guestSnpMaxBytes,
+      guestSnpRetentionDays: guestSnpRetentionDays is int?
+          ? guestSnpRetentionDays
+          : this.guestSnpRetentionDays,
     );
   }
 }

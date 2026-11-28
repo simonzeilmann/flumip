@@ -1,4 +1,5 @@
 import 'package:flumip_server/service_locator.dart';
+import 'package:flumip_server/src/auth/auth_config.dart';
 import 'package:flumip_server/src/auth/auth_runtime.dart';
 import 'package:flumip_server/src/auth/authentication_handler.dart';
 import 'package:flumip_server/src/auth/oidc_client.dart';
@@ -9,6 +10,7 @@ import 'package:serverpod/server.dart';
 import '../generated/protocol.dart';
 import '../services/mail_service.dart';
 import '../services/settings_service.dart';
+import '../services/usage_service.dart';
 
 /// Endpoint for handling settings-related operations.
 ///
@@ -102,29 +104,94 @@ class SettingsEndpoint extends Endpoint {
       // neither the password nor an admin session authorises this.
       await settingsService.requireAdmin(session, password);
 
+      final runtime = sl<AuthRuntime>();
+
       // Read before writing, so the transition can be detected rather than
       // inferred from the incoming object — which may not be what actually gets
-      // stored, since updateSettings merges an explicit field list.
-      final wasRequiringLogin = (await settingsService.getSettings(
+      // stored, since updateSettings merges an explicit field list. The runtime
+      // is re-resolved first so that the "before" includes the environment as
+      // it is now.
+      final stored = await settingsService.getSettings(session);
+      await runtime.refresh(session);
+      final before = runtime.config;
+
+      // ⚠️ Switching public mode on is the one change here that can lock the
+      // person making it out. It enforces from the moment it is saved, and
+      // enforcing refuses the settings password — so an administrator who
+      // saved it with the password, never having signed in, would have no way
+      // back into Settings short of the environment or the database. Having
+      // them be signed in proves the way back works before they need it.
+      final isAdminSession =
+          session.authenticated?.scopes.contains(adminScope) ?? false;
+      if (settings.publicMode && !stored.publicMode && !isAdminSession) {
+        throw ArgumentException(
+          message:
+              'Sign in as an administrator before switching public mode on. '
+              'A public server no longer accepts the settings password, so '
+              'signing in is the only way back into Settings afterwards. '
+              'Switch "Require sign-in" on, sign in with an address on the '
+              'administrator list, then switch public mode on.',
+        );
+      }
+
+      // ⚠️ "Require sign-in" stays on for as long as public mode is. It does
+      // not affect visitors — public mode lets them in as guests either way —
+      // but it is what a public server falls back to when public mode is
+      // switched off: with it off, that server would open every project to
+      // anybody. Switching both off in one save is a deliberate choice and is
+      // allowed. Checked on the two settings rather than the resolved
+      // configuration, so an environment variable forcing either one cannot
+      // make every save fail.
+      if (settings.publicMode && !settings.loginRequired) {
+        throw ArgumentException(
+          message:
+              '"Require sign-in" cannot be switched off while public mode is '
+              'on: signing in is how administrators get in, and it is what '
+              'keeps projects private if public mode is switched off later. '
+              'Switch public mode off first.',
+        );
+      }
+
+      // ⚠️ And a public instance needs single sign-on that can actually
+      // sign an administrator in, checked on what this save would leave
+      // behind rather than on the switch alone: blanking the client ID or the
+      // administrator list while public mode stays on is the same lockout. The
+      // session above only proves the provider worked *before* this save.
+      // Checked on the resolved configuration, so the environment counts both
+      // ways — it can supply what Settings leaves empty, or force public mode on.
+      final proposed = runtime.resolveFor(
         session,
-      )).loginRequired;
+        settings.copyWith(oidcClientSecret: stored.oidcClientSecret),
+      );
+      _requireAdminSignInForPublicMode(proposed);
+      await _requireProviderForPublicMode(session, before, proposed);
 
       await settingsService.updateSettings(session, settings);
-      await sl<AuthRuntime>().broadcastConfigChange(session);
+      await runtime.broadcastConfigChange(session);
+      final after = runtime.config;
 
-      final nowRequiringLogin = (await settingsService.getSettings(
-        session,
-      )).loginRequired;
-      if (wasRequiringLogin && !nowRequiringLogin) {
+      if (before.wantsSignIn && !after.wantsSignIn) {
         // Switching sign-in off ends every session, the caller's included.
         // Otherwise the tokens issued while it was on stay valid for their full
         // lifetime, so the app goes on showing people as signed in — and an
         // administrator as an administrator — on a server that no longer
         // authenticates anyone. The admin who threw the switch is logged out
         // too, which is the point: there is nothing left to be signed in to.
+        //
+        // A public instance still wants sign-in — it is how administrators get
+        // in — so switching "Require sign-in" off there ends nothing.
         final ended = await sl<AuthService>().revokeAllSessions(session);
         session.log(
           'Sign-in switched off; ended $ended session(s).',
+          level: LogLevel.info,
+        );
+      } else if (before.publicMode && !after.publicMode) {
+        // Guests exist only on a public instance. Their bearers are already
+        // refused by the authentication handler once public mode is off; this
+        // removes the sessions behind them too.
+        final ended = await sl<AuthService>().revokeGuestSessions(session);
+        session.log(
+          'Public mode switched off; ended $ended guest session(s).',
           level: LogLevel.info,
         );
       }
@@ -137,6 +204,61 @@ class SettingsEndpoint extends Endpoint {
         exception: e,
       );
       rethrow;
+    }
+  }
+
+  /// Refuses a configuration that is a public instance on which no
+  /// administrator could sign in.
+  ///
+  /// Public mode refuses the settings password, so single sign-on is the only
+  /// way back into Settings. Switching it on without that, or taking it away
+  /// while public mode is on, leaves nobody able to administer the server
+  /// short of the environment or the database.
+  void _requireAdminSignInForPublicMode(AuthConfig config) {
+    if (!config.publicMode) return;
+    final missing = config.missingForAdminSignIn;
+    if (missing.isEmpty) return;
+    throw ArgumentException(
+      message:
+          'Public mode needs single sign-on set up, because signing in is the '
+          'only way into Settings on a public server. Missing: '
+          '${missing.join(', ')}. Fill in the sign-in section first, or switch '
+          'public mode off.',
+    );
+  }
+
+  /// Refuses switching public mode on, or pointing a public instance at a
+  /// different issuer, when that provider does not answer discovery.
+  ///
+  /// Only on those two changes, not on every save: a provider having an outage
+  /// must not stop an administrator correcting the terms text. The settings tab
+  /// shows the current provider's state for that (`getAuthAdminStatus`).
+  ///
+  /// ⚠️ An answer proves the issuer, not the client: whether the client ID and
+  /// secret are registered there only shows at the first sign-in, which is why
+  /// the app warns before saving a change to them.
+  Future<void> _requireProviderForPublicMode(
+    Session session,
+    AuthConfig before,
+    AuthConfig proposed,
+  ) async {
+    if (!proposed.publicMode) return;
+    if (before.publicMode && before.issuer == proposed.issuer) return;
+    try {
+      await sl<OidcClient>().discover(proposed.issuer);
+    } catch (e) {
+      session.log(
+        'Refused a public-mode save: the identity provider at '
+        '${proposed.issuer} did not answer discovery. $e',
+        level: LogLevel.warning,
+      );
+      throw ArgumentException(
+        message:
+            'The identity provider at ${proposed.issuer} did not answer, so '
+            'nobody could sign in to this public server as an administrator. '
+            'Check the issuer URL and use "Test connection" in the sign-in '
+            'section before saving. ($e)',
+      );
     }
   }
 
@@ -160,6 +282,11 @@ class SettingsEndpoint extends Endpoint {
       await settingsService.requireAdmin(session, password);
       final settings = await settingsService.getSettings(session);
       settings.oidcClientSecret = secret.trim().isEmpty ? null : secret.trim();
+      // Clearing the secret on a public instance is the lockout
+      // [updateSettings] refuses for the other sign-in fields.
+      _requireAdminSignInForPublicMode(
+        sl<AuthRuntime>().resolveFor(session, settings),
+      );
       await Settings.db.updateRow(session, settings);
       await sl<AuthRuntime>().broadcastConfigChange(session);
     } on ArgumentException {
@@ -310,6 +437,20 @@ class SettingsEndpoint extends Endpoint {
       authorizationEndpoint: discovery?.authorizationEndpoint,
       tokenEndpoint: discovery?.tokenEndpoint,
     );
+  }
+
+  /// How many users, projects, SNP sets and genomes the server holds, and how
+  /// full the disks under the storage directories are.
+  ///
+  /// Gated like everything else here: user counts and paths are nobody else's
+  /// business.
+  ///
+  /// \param session The current session.
+  /// \param password The settings password, or null to rely on an admin session.
+  Future<UsageStatsDto> getUsageStats(Session session, String? password) async {
+    await settingsService.requireAdmin(session, password);
+    final settings = await settingsService.getSettings(session);
+    return UsageService().collect(session, settings);
   }
 
   /// Sends a test email so the SMTP configuration can be validated.

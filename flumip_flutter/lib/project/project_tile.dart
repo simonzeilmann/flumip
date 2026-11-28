@@ -1,15 +1,18 @@
 import 'dart:async';
 
 import 'package:flumip_client/flumip_client.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
+import '../auth/auth_controller.dart';
 import '../format.dart';
 import '../services.dart';
 import '../ui/responsive_row.dart';
 import '../ui/theme.dart';
 import 'genome_picker_dialog.dart';
 import 'department_picker.dart';
+import 'expiry.dart';
 import 'owner_picker.dart';
 import 'project_inputs.dart';
 import 'project_options_view.dart';
@@ -45,6 +48,8 @@ class ProjectTile extends StatefulWidget {
     this.onDepartmentChanged,
     this.initiallyExpanded = false,
     this.controller,
+    this.serverConfig,
+    this.isAdmin,
   });
 
   /// ⚠️ `final` now, and the class is `const`-constructible again. It used to be
@@ -91,6 +96,14 @@ class ProjectTile extends StatefulWidget {
   /// ⚠️ Owned by this widget when it builds its own: it holds a poll for one
   /// project, and there is one of these per row.
   final ProjectTileController? controller;
+
+  /// How long this server keeps projects, or null for the app-wide
+  /// `authController.config`. Only a test passes it.
+  final AuthConfigSnapshot? serverConfig;
+
+  /// Whether the viewer is an administrator, who may keep a project
+  /// indefinitely. Null for the app-wide `authController`'s answer.
+  final bool? isAdmin;
 
   @override
   State<ProjectTile> createState() => _ProjectTileState();
@@ -206,9 +219,54 @@ class _ProjectTileState extends State<ProjectTile> {
     );
   }
 
+  AuthConfigSnapshot get _serverConfig =>
+      widget.serverConfig ?? authController.config;
+
+  /// Copies the share link to the clipboard.
+  Future<void> _copyLink({bool reset = false}) async {
+    final link = reset
+        ? await _controller.resetShareLink(siteUrl)
+        : await _controller.shareLink(siteUrl);
+    if (link == null || !mounted) return;
+    await Clipboard.setData(ClipboardData(text: link));
+    _say(
+      reset
+          ? 'The old link no longer works. The new one is on your clipboard.'
+          : 'Link copied. Anyone who opens it can see and change this project.',
+    );
+  }
+
+  void _confirmResetLink() {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Reset share link'),
+        content: const Text(
+          'The current link stops working, and everybody who opened it loses '
+          'access to this project — in your other browsers too. You get a new '
+          'link to share again.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Cancel'),
+          ),
+          TextButton(
+            onPressed: () {
+              Navigator.of(context).pop();
+              _copyLink(reset: true);
+            },
+            child: const Text('Reset link'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final project = _controller.project;
+    final deletion = deletionDate(project, _serverConfig);
     return Container(
       decoration: BoxDecoration(
         border: Border.all(color: context.colours.outlineVariant),
@@ -217,46 +275,27 @@ class _ProjectTileState extends State<ProjectTile> {
       margin: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         children: [
-          ListTile(
-            leading: IconButton(
-              icon: Icon(
-                _controller.expanded
-                    ? Icons.arrow_drop_up
-                    : Icons.arrow_drop_down,
-              ),
-              onPressed: _controller.toggleExpanded,
-            ),
-            // ⚠️ SelectableText, not Text. A project name is something people
-            // copy into a lab notebook or an email, and in a Flutter web build
-            // ordinary text cannot be selected at all.
-            title: SelectableText(
-              project.name,
-              style: context.text.titleMedium,
-            ),
-            subtitle: project.description.isEmpty
-                ? null
-                : SelectableText(
-                    project.description,
-                    style: context.text.bodySmall,
-                    maxLines: 2,
-                  ),
-            trailing: Wrap(
-              spacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // What this project is doing, without having to open it.
-                ProjectStatePill(state: ProjectState.of(project)),
-                Text(DateFormat('dd.MM.yyyy').format(project.created)),
-                Text(formatBytes(project.size)),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  tooltip: 'Delete project',
-                  onPressed: _confirmDelete,
-                ),
-              ],
-            ),
-          ),
+          _header(project, deletion),
           if (_controller.expanded) ...[
+            _ProjectLifetimeRow(
+              deletion: deletion,
+              // Only where this project expires at all: on a server that keeps
+              // everything, or for a signed-in user's project on a public
+              // one, there is nothing to exempt it from.
+              keptIndefinitely:
+                  _serverConfig.projectRetention == null ||
+                      (deletion == null && !project.keptIndefinitely)
+                  ? null
+                  : project.keptIndefinitely,
+              onKeptIndefinitelyChanged:
+                  (widget.isAdmin ?? authController.user?.isAdmin ?? false)
+                  ? _controller.setKeptIndefinitely
+                  : null,
+              canExtend: canExtend(project, _serverConfig),
+              onKeepLonger: _controller.keepLonger,
+              onCopyLink: _copyLink,
+              onResetLink: _confirmResetLink,
+            ),
             // Full width, above the three columns, so it appears once in both
             // layouts — ownership is a property of the project, not of any one
             // of them.
@@ -265,6 +304,7 @@ class _ProjectTileState extends State<ProjectTile> {
                 owners: widget.assignableOwners!,
                 ownerId: project.owner,
                 onChanged: (id) => widget.onOwnerChanged?.call(id),
+                publicMode: _serverConfig.publicMode,
               ),
             if (widget.assignableDepartments.isNotEmpty)
               DepartmentPicker(
@@ -306,6 +346,113 @@ class _ProjectTileState extends State<ProjectTile> {
     );
   }
 
+  /// Below this tile width the facts move under the name instead of beside it.
+  ///
+  /// ⚠️ Beside it, they are a `ListTile.trailing` of five items that is about
+  /// 450px wide and never shrinks — `ListTile` gives the title whatever is
+  /// left. On a 375px phone that was nothing, and the project name wrapped one
+  /// letter per line down the screen. 720 keeps a tablet in portrait (a ~736px
+  /// tile) on the one-line layout, where the title still gets ~200px.
+  static const double _compactHeaderWidth = 720;
+
+  /// The collapsed row: open/close, name and description, and what the
+  /// project is doing — beside the name on a wide tile, under it on a narrow
+  /// one.
+  Widget _header(Project project, DateTime? deletion) {
+    final open = IconButton(
+      icon: Icon(
+        _controller.expanded ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+      ),
+      tooltip: _controller.expanded ? 'Close project' : 'Open project',
+      onPressed: _controller.toggleExpanded,
+    );
+    // ⚠️ SelectableText, not Text. A project name is something people copy
+    // into a lab notebook or an email, and in a Flutter web build ordinary
+    // text cannot be selected at all.
+    final title = SelectableText(project.name, style: context.text.titleMedium);
+    final description = project.description.isEmpty
+        ? null
+        : SelectableText(
+            project.description,
+            style: context.text.bodySmall,
+            // ⚠️ `minLines` matters: a `SelectableText` with only `maxLines: 2`
+            // is always two lines tall, so a one-line description left a blank
+            // line under it.
+            minLines: 1,
+            maxLines: 2,
+          );
+    final facts = <Widget>[
+      // What this project is doing, without having to open it.
+      ProjectStatePill(state: ProjectState.of(project)),
+      Text(DateFormat('dd.MM.yyyy').format(project.created)),
+      if (project.keptIndefinitely && _serverConfig.projectRetention != null)
+        const Tooltip(
+          message: 'Kept indefinitely by an administrator',
+          child: Icon(Icons.all_inclusive, size: 16),
+        ),
+      if (deletion != null)
+        Tooltip(
+          message: 'Kept until the end of this day',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              const Icon(Icons.auto_delete_outlined, size: 16),
+              Text(DateFormat('dd.MM.yyyy').format(lastDayKept(deletion))),
+            ],
+          ),
+        ),
+      Text(formatBytes(project.size)),
+    ];
+    final delete = IconButton(
+      icon: const Icon(Icons.delete),
+      tooltip: 'Delete project',
+      onPressed: _confirmDelete,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= _compactHeaderWidth) {
+          return ListTile(
+            leading: open,
+            title: title,
+            subtitle: description,
+            trailing: Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [...facts, delete],
+            ),
+          );
+        }
+        return ListTile(
+          // Tighter than the default 16 a side: on a phone every pixel the
+          // padding keeps is one the name does not get.
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          horizontalTitleGap: 4,
+          leading: open,
+          title: title,
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                ?description,
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: facts,
+                ),
+              ],
+            ),
+          ),
+          trailing: delete,
+        );
+      },
+    );
+  }
+
   Widget _inputs() => ProjectInputsColumn(
     project: _controller.project,
     genome: _controller.genome,
@@ -342,6 +489,93 @@ class _ProjectTileState extends State<ProjectTile> {
       onShowUcscTrackFile: () => showUcscTrackFileDialog(context, project.id!),
       onShowDesignLog: () => showDesignLogDialog(context, project.id!),
       onShowDownloads: () => showProjectDownloadsDialog(context, project.id!),
+    );
+  }
+}
+
+/// When the project will be deleted, the way to keep it longer, and its share
+/// link.
+///
+/// One row because they answer one question — "how do I keep hold of this?" —
+/// which on a public instance is the first thing a visitor needs to know.
+class _ProjectLifetimeRow extends StatelessWidget {
+  const _ProjectLifetimeRow({
+    required this.deletion,
+    required this.keptIndefinitely,
+    required this.onKeptIndefinitelyChanged,
+    required this.canExtend,
+    required this.onKeepLonger,
+    required this.onCopyLink,
+    required this.onResetLink,
+  });
+
+  /// Null when this server keeps projects indefinitely, or this project is.
+  final DateTime? deletion;
+
+  /// Whether an administrator exempted this project, or null where it would
+  /// not be deleted anyway: on a server that deletes nothing, or for a
+  /// signed-in user's project on a public instance.
+  final bool? keptIndefinitely;
+
+  /// Toggles [keptIndefinitely]. Null unless the viewer is an administrator.
+  final void Function(bool kept)? onKeptIndefinitelyChanged;
+  final bool canExtend;
+  final VoidCallback onKeepLonger;
+  final VoidCallback onCopyLink;
+  final VoidCallback onResetLink;
+
+  @override
+  Widget build(BuildContext context) {
+    final deletion = this.deletion;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 4,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          if (keptIndefinitely == true)
+            Text(
+              'Kept indefinitely by an administrator.',
+              style: context.text.bodySmall,
+            ),
+          if (deletion != null) ...[
+            Text(
+              'Kept until the end of '
+              '${DateFormat('dd.MM.yyyy').format(lastDayKept(deletion))}, '
+              'then deleted automatically.',
+              style: context.text.bodySmall,
+            ),
+            Tooltip(
+              message: canExtend
+                  ? ''
+                  : 'Already kept as long as this server allows',
+              child: TextButton.icon(
+                onPressed: canExtend ? onKeepLonger : null,
+                icon: const Icon(Icons.update),
+                label: const Text('Keep longer'),
+              ),
+            ),
+          ],
+          if (keptIndefinitely != null && onKeptIndefinitelyChanged != null)
+            FilterChip(
+              label: const Text('Keep indefinitely'),
+              tooltip: 'Exempt this project from automatic deletion',
+              selected: keptIndefinitely!,
+              onSelected: onKeptIndefinitelyChanged,
+            ),
+          TextButton.icon(
+            onPressed: onCopyLink,
+            icon: const Icon(Icons.link),
+            label: const Text('Copy link'),
+          ),
+          TextButton.icon(
+            onPressed: onResetLink,
+            icon: const Icon(Icons.link_off),
+            label: const Text('Reset link'),
+          ),
+        ],
+      ),
     );
   }
 }

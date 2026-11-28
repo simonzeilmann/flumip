@@ -19,6 +19,17 @@ abstract final class AuthEnv {
   static const departmentClaim = 'FLUMIP_OIDC_DEPARTMENT_CLAIM';
   static const publicUrl = 'FLUMIP_PUBLIC_URL';
   static const strict = 'FLUMIP_AUTH_STRICT';
+  static const publicMode = 'FLUMIP_PUBLIC_MODE';
+
+  /// Set to `false` to grant the administrator scope to an address on the admin
+  /// list even when the provider does not say it verified that address.
+  ///
+  /// The opt-out for providers that never send `email_verified` (Microsoft
+  /// Entra ID is the common one). Environment-only, deliberately: it widens who
+  /// can become an administrator, so it is not something the Settings tab — or
+  /// a settings password — should be able to switch.
+  static const adminRequireVerifiedEmail =
+      'FLUMIP_OIDC_ADMIN_REQUIRE_VERIFIED_EMAIL';
 }
 
 /// The effective authentication configuration: stored settings with environment
@@ -37,6 +48,8 @@ class AuthConfig {
     required this.allowedDomains,
     required this.adminEmails,
     this.departmentClaim = '',
+    this.publicMode = false,
+    this.adminRequiresVerifiedEmail = true,
     required this.redirectUri,
     required this.appOrigin,
     required this.cookieSecure,
@@ -94,8 +107,30 @@ class AuthConfig {
   /// as it did before the feature existed.
   final String departmentClaim;
 
+  /// Whether an address on [adminEmails] gets the `admin` scope only when the
+  /// provider vouches for it with `email_verified: true`.
+  ///
+  /// True unless [AuthEnv.adminRequireVerifiedEmail] says `false`. See
+  /// [grantsAdmin].
+  final bool adminRequiresVerifiedEmail;
+
   /// Whether this install collects group membership at all.
   bool get usesDepartments => departmentClaim.isNotEmpty;
+
+  /// Whether this is a public instance: anonymous visitors accept the entry
+  /// notice and become guests, each seeing only their own projects.
+  ///
+  /// Implies [isEnforcing] — the isolation between guests *is* the access rule —
+  /// but not [loginRequired]: nobody has to sign in, and administrators still
+  /// can. See docs/public-instance.md.
+  final bool publicMode;
+
+  /// Whether signing in through the identity provider should be possible.
+  ///
+  /// [loginRequired] on an internal install. On a public one signing in is
+  /// optional but still how administrators get in, so the provider has to be
+  /// probed and `/auth/login` has to work there too.
+  bool get wantsSignIn => loginRequired || publicMode;
 
   /// The absolute callback URL registered with the provider.
   final String redirectUri;
@@ -126,11 +161,31 @@ class AuthConfig {
   bool get isComplete =>
       issuer.isNotEmpty && clientId.isNotEmpty && clientSecret.isNotEmpty;
 
+  /// What is missing before an administrator can sign in, in words for a
+  /// message; empty when nothing is.
+  ///
+  /// A complete provider configuration is not enough on its own: with no
+  /// address on [adminEmails] every sign-in is an ordinary user. That matters
+  /// on a public instance, where signing in is the only way into Settings —
+  /// which is why public mode cannot be switched on while this is not empty
+  /// (`SettingsEndpoint.updateSettings`).
+  List<String> get missingForAdminSignIn => [
+    if (issuer.isEmpty) 'the issuer URL',
+    if (clientId.isEmpty) 'the client ID',
+    if (clientSecret.isEmpty) 'the client secret',
+    if (adminEmails.isEmpty) 'an administrator address',
+  ];
+
   /// Whether requests should be rejected without a valid session.
   ///
   /// [hasDiscovery] is passed in rather than held here because discovery is a
   /// network result with its own lifetime; see [AuthRuntime].
+  ///
+  /// Always true in [publicMode], whatever the identity provider is doing: guests
+  /// never depend on it, and failing open there would show every visitor every
+  /// other visitor's projects.
   bool isEnforcing({required bool hasDiscovery}) {
+    if (publicMode) return true;
     if (!loginRequired) return false;
     if (strict) return true;
     return isComplete && hasDiscovery;
@@ -201,6 +256,19 @@ class AuthConfig {
       overrides.add(AuthEnv.clientSecret);
     }
 
+    // Both directions, like FLUMIP_AUTH_ENABLED: deployment tooling switches a
+    // public instance on, and it is the way back for an administrator who
+    // switched one on and can no longer sign in.
+    var publicMode = settings?.publicMode ?? false;
+    final publicEnv = envValue(AuthEnv.publicMode);
+    if (publicEnv != null) {
+      final parsed = _parseBool(publicEnv);
+      if (parsed != null) {
+        overrides.add(AuthEnv.publicMode);
+        publicMode = parsed;
+      }
+    }
+
     var strict = false;
     final strictEnv = envValue(AuthEnv.strict);
     if (strictEnv != null) {
@@ -208,6 +276,16 @@ class AuthConfig {
       if (parsed != null) {
         overrides.add(AuthEnv.strict);
         strict = parsed;
+      }
+    }
+
+    var adminRequiresVerifiedEmail = true;
+    final verifiedEnv = envValue(AuthEnv.adminRequireVerifiedEmail);
+    if (verifiedEnv != null) {
+      final parsed = _parseBool(verifiedEnv);
+      if (parsed != null) {
+        overrides.add(AuthEnv.adminRequireVerifiedEmail);
+        adminRequiresVerifiedEmail = parsed;
       }
     }
 
@@ -231,6 +309,8 @@ class AuthConfig {
         AuthEnv.departmentClaim,
         settings?.oidcDepartmentClaim ?? '',
       ).trim(),
+      publicMode: publicMode,
+      adminRequiresVerifiedEmail: adminRequiresVerifiedEmail,
       redirectUri: origin.isEmpty ? '' : '$origin/auth/callback',
       appOrigin: origin,
       cookieSecure: origin.startsWith('https://'),
@@ -257,6 +337,25 @@ class AuthConfig {
   /// Whether [email] gets the `admin` scope. Exact, case-insensitive match.
   bool isAdminEmail(String email) =>
       adminEmails.contains(email.trim().toLowerCase());
+
+  /// Whether a sign-in as [email] gets the `admin` scope, given what the
+  /// provider said about verifying it.
+  ///
+  /// ⚠️ The admin list is a string match on an address, and OpenID Connect Core
+  /// §5.7 promises nothing about who controls the address in `email`. At a
+  /// provider that lets an account type in any address, matching it unverified
+  /// hands out the admin scope — and with it every project and the executable
+  /// paths in Settings — to whoever types an administrator's address. So only
+  /// [emailVerified] `true` counts. **Absent counts as unverified here**, unlike
+  /// at the sign-in gate, where absent is let through: being refused the admin
+  /// scope still leaves an ordinary sign-in, whereas guessing wrong the other
+  /// way is a privilege escalation. [adminRequiresVerifiedEmail] is the opt-out
+  /// for providers that never send the claim.
+  bool grantsAdmin(String email, {required bool? emailVerified}) {
+    if (!isAdminEmail(email)) return false;
+    if (!adminRequiresVerifiedEmail) return true;
+    return emailVerified == true;
+  }
 
   static String _domainOf(String email) {
     final at = email.lastIndexOf('@');

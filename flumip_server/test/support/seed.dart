@@ -52,6 +52,7 @@ Future<Snp> seedSnp(
   DateTime? statusUpdated,
   int size = 0,
   String? sourceVcfUrl,
+  DateTime? expires,
 }) {
   return Snp.db.insertRow(
     session,
@@ -71,6 +72,7 @@ Future<Snp> seedSnp(
       statusUpdated: statusUpdated,
       size: size,
       created: DateTime.now().toUtc(),
+      expires: expires,
     ),
   );
 }

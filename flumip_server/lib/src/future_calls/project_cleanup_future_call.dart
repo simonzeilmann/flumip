@@ -5,7 +5,11 @@ import 'package:flumip_server/src/services/settings_service.dart';
 import 'package:flumip_server/src/generated/future_calls.dart';
 import 'package:serverpod/serverpod.dart';
 
-/// Deletes a project once its demo window has elapsed.
+/// Deletes a guest's project on a public instance once its window has elapsed.
+///
+/// Was `DemoModeCleanupFutureCall`, from when a separate demo mode deleted
+/// every project. Migration `20261127210430547` renames the calls already
+/// queued under the old name, as `20260806200647661` did for the one before.
 ///
 /// ⚠️ Registered by the **generated** scheduler, like every other future call
 /// here. It used to be the one holdout on Serverpod's legacy identifier-based
@@ -19,18 +23,21 @@ import 'package:serverpod/serverpod.dart';
 /// deliberately left unguarded: `run` re-reads the settings, re-derives the
 /// retention window, and wraps the project reload in a try/catch, so a second
 /// delivery finds the project already gone and returns after logging.
-class DemoModeCleanupFutureCall extends FutureCall<Project> {
+class ProjectCleanupFutureCall extends FutureCall<Project> {
   final projectService = sl<ProjectService>();
   final settingsService = sl<SettingsService>();
 
   Future<void> run(Session session, Project object) async {
     session.log(
-      "Deleting project if demo mode is still active: ${object.id}",
+      "Deleting project if it is still due for deletion: ${object.id}",
       level: LogLevel.info,
     );
+    // Public mode switched off since this was scheduled: nothing is deleted
+    // automatically any more. Not rescheduled — the project would only be kept
+    // again if public mode came back, and `setKeptIndefinitely` or `setOwner`
+    // schedule a fresh call whenever a project gains a deadline.
+    if (!projectsExpire) return;
     final settings = await settingsService.getSettings(session);
-
-    if (!settings.demoMode) return;
 
     final Project project;
     try {
@@ -43,22 +50,43 @@ class DemoModeCleanupFutureCall extends FutureCall<Project> {
       return;
     }
 
-    // ⚠️ The retention is re-read here, not just when the call was scheduled.
-    // Without this, raising the setting would not spare projects already queued
-    // for deletion — an admin who noticed the window was too short could not
-    // rescue anything, because every existing project already had its deadline
-    // baked in.
+    // An administrator exempted it. Not rescheduled: nothing will ever be due,
+    // and `setKeptIndefinitely` schedules a new call if the flag is cleared.
+    if (project.keptIndefinitely) {
+      session.log(
+        "Project ${project.id} is kept indefinitely; not deleting it.",
+        level: LogLevel.info,
+      );
+      return;
+    }
+
+    // A signed-in user's project; see `projectExpires`.
+    // Not rescheduled either: `setOwner` schedules a new call if it is handed
+    // to a guest.
+    if (!projectExpires(project)) {
+      session.log(
+        "Project ${project.id} is not deleted automatically; not deleting it.",
+        level: LogLevel.info,
+      );
+      return;
+    }
+
+    // ⚠️ The deadline is re-derived here, not just when the call was
+    // scheduled. That is what lets "Keep longer" work without cancelling
+    // anything — the call fires at the old time, finds `expires` has moved, and
+    // puts itself back for the rest. It is also why raising the retention
+    // setting spares projects already queued: `deletionDeadline` never goes
+    // below `created` plus the window as it is *now*.
     //
     // The reverse does not hold: *lowering* the setting cannot pull a scheduled
     // deletion earlier, because nothing wakes up before the time it was given.
     // Those projects keep the window they were created with.
-    final retention = demoRetention(settings);
-    final age = DateTime.now().toUtc().difference(project.created.toUtc());
-    if (age < retention) {
-      final remaining = retention - age;
+    final deadline = deletionDeadline(project, settings);
+    final remaining = deadline.difference(DateTime.now().toUtc());
+    if (remaining > Duration.zero) {
       session.log(
-        "Project ${project.id} is ${age.inHours}h old and the demo window is "
-        "now ${retention.inHours}h; re-checking in ${remaining.inHours}h.",
+        "Project ${project.id} is due for deletion at "
+        "${deadline.toIso8601String()}; re-checking in ${remaining.inHours}h.",
         level: LogLevel.info,
       );
       await _reschedule(session, project, remaining);
@@ -66,10 +94,7 @@ class DemoModeCleanupFutureCall extends FutureCall<Project> {
     }
 
     await projectService.deleteProject(session, object.id!);
-    session.log(
-      "Deleted project in demo mode: ${object.id}",
-      level: LogLevel.info,
-    );
+    session.log("Deleted expired project: ${object.id}", level: LogLevel.info);
   }
 
   /// Puts the call back for the remaining window.
@@ -80,7 +105,7 @@ class DemoModeCleanupFutureCall extends FutureCall<Project> {
   ) async {
     await session.serverpod.futureCalls
         .callWithDelay(remaining, identifier: project.folderName)
-        .demoModeCleanup
+        .projectCleanup
         .run(project);
   }
 }

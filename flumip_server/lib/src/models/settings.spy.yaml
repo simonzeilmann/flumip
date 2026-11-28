@@ -1,14 +1,60 @@
 class: Settings
 table: settings
 fields:
-  demoMode: bool, default=false
-  ### How long a project survives on a demo install, in hours. 168 = 7 days.
+  ### How long a guest's project survives on a public instance, in hours, and
+  ### how much each "Keep longer" adds. 48 = 2 days.
   ###
   ### ⚠️ Read when the cleanup call *fires*, not only when it is scheduled, so
   ### raising it spares projects that were already queued. Lowering it cannot
   ### pull a scheduled deletion earlier — that project keeps the deadline it was
-  ### created with. See DemoModeCleanup.
-  demoModeRetentionHours: int, default=168
+  ### created with. See ProjectCleanupFutureCall.
+  ###
+  ### Was `demoModeRetentionHours`, from when a separate demo mode deleted every
+  ### project; public mode replaced it.
+  projectRetentionHours: int, default=48
+  ### Public mode: an instance open to anonymous visitors, like UCSC BLAT.
+  ###
+  ### Visitors accept the entry notice and become guests with their own projects,
+  ### isolated from each other and deleted after [projectRetentionHours];
+  ### administrators still sign in through the identity provider, so it can only
+  ### be switched on once single sign-on is fully configured, with at least one
+  ### administrator address (`SettingsEndpoint.updateSettings`). Overridden in
+  ### both directions by FLUMIP_PUBLIC_MODE. See docs/public-instance.md.
+  publicMode: bool, default=false
+  ### The furthest "Keep longer" can push a project's deletion, in days after it
+  ### was created. Never shorter than [projectRetentionHours].
+  maxProjectLifetimeDays: int, default=14
+  ### How many projects one guest may have at a time. Administrators and
+  ### signed-in users are not counted.
+  guestMaxProjects: int, default=10
+  ### The largest file a guest may upload as part of an SNP set, in megabytes.
+  ### Zero or less means guests cannot add SNP sets at all. They can only
+  ### upload: importing from a URL has the server fetch an address, which is
+  ### not something to offer anonymous visitors.
+  guestSnpMaxMegabytes: int, default=10
+  ### How many SNP sets one guest may have at a time. Zero or less means no
+  ### limit, as for [guestMaxProjects].
+  guestMaxSnps: int, default=3
+  ### How long a guest's SNP set is kept, in days, before it is deleted when
+  ### that day ends. Stamped into `Snp.expires` when the set is added; there
+  ### is no "Keep longer" for SNP sets.
+  guestSnpRetentionDays: int, default=7
+  ### Raise this to make every guest accept the entry notice again, for example
+  ### after changing [publicNoticeText]. Each guest records the version they
+  ### accepted (`FlumipUser.termsVersion`).
+  termsVersion: int, default=1
+  ### Replaces the terms-of-use paragraph of the entry notice. Empty uses the
+  ### default: non-commercial, academic research use only.
+  publicNoticeText: String, default=""
+  ### Links shown on the entry notice and in the footer. A public site in
+  ### Germany needs both an Impressum and a privacy policy.
+  imprintUrl: String, default=""
+  privacyUrl: String, default=""
+  ### How many mipgen runs may go at once; any more wait in a queue. 0 means no
+  ### limit, which is how every install behaved before this existed.
+  maxConcurrentRuns: int, default=0
+  ### The most bwa threads one run may ask for. 0 means no limit.
+  maxBwaThreads: int, default=0
   baseDir: String, default="/opt/flumip"
   projectDir: String, default="/opt/flumip/projects"
   genomeDir: String, default="/opt/flumip/data/genomes"
@@ -17,11 +63,11 @@ fields:
   # exactly or as a subdomain. Empty means any public address, which is the
   # default because a fresh install has no way to know which sources a lab uses.
   #
-  # ⚠️ Filling this in is the practical answer to DNS rebinding, which
-  # `snpSourceUrlRejection` cannot close on its own. On a hospital or university
-  # network, listing the three or four real sources — ftp.ncbi.nlm.nih.gov,
-  # ftp.ensembl.org, hgdownload.soe.ucsc.edu — turns off the whole class of
-  # attack. See docs/authorization.md.
+  # Defence in depth. The downloader pins each connection to the address the
+  # guard vetted, so DNS rebinding is closed without this. Listing the three or
+  # four real sources — ftp.ncbi.nlm.nih.gov, ftp.ensembl.org,
+  # hgdownload.soe.ucsc.edu — additionally stops the server being used to fetch
+  # from arbitrary public hosts. See docs/authorization.md.
   snpSourceAllowedHosts: String, default=""
   toolsDir: String, default="/opt/flumip/tools"
   mipgenExecutable: String, default="/opt/flumip/MIPGEN/mipgen"

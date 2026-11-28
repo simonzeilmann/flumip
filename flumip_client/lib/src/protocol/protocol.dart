@@ -23,6 +23,7 @@ import 'auth_admin_status_dto.dart' as _ilu62sh8;
 import 'auth_config_dto.dart' as _i3pxz8st;
 import 'auth_user_dto.dart' as _i9fqmmja;
 import 'custom_snp_request_dto.dart' as _i50r13ns;
+import 'disk_usage_dto.dart' as _itfzuhb7;
 import 'exceptions/argument_exception.dart' as _ix5u8j9t;
 import 'exceptions/flumip_file_not_found_exception.dart' as _iua77lfj;
 import 'exceptions/GenomeExceptions/bed_creation_exception.dart' as _il9ya82w;
@@ -30,6 +31,7 @@ import 'exceptions/project_access_denied_exception.dart' as _iq9wx7jy;
 import 'flumip_user_dto.dart' as _im3lr0ct;
 import 'genome.dart' as _ik3s3pjn;
 import 'project.dart' as _ifiazq2p;
+import 'project_draft_dto.dart' as _i87lmv4r;
 import 'project_file_dto.dart' as _ip1wvjxo;
 import 'project_options.dart' as _i4kq7s26;
 import 'score_method.dart' as _iootg8bv;
@@ -39,11 +41,13 @@ import 'settings.dart' as _ibmr8d9c;
 import 'snp.dart' as _ip0fcn2o;
 import 'snp_import_status.dart' as _iq9n7xnd;
 import 'snp_usage_dto.dart' as _i8stnodc;
+import 'usage_stats_dto.dart' as _ilbu8yd8;
 import 'user_settings_dto.dart' as _igo562ik;
 export 'auth_admin_status_dto.dart';
 export 'auth_config_dto.dart';
 export 'auth_user_dto.dart';
 export 'custom_snp_request_dto.dart';
+export 'disk_usage_dto.dart';
 export 'exceptions/GenomeExceptions/bed_creation_exception.dart';
 export 'exceptions/argument_exception.dart';
 export 'exceptions/flumip_file_not_found_exception.dart';
@@ -51,6 +55,7 @@ export 'exceptions/project_access_denied_exception.dart';
 export 'flumip_user_dto.dart';
 export 'genome.dart';
 export 'project.dart';
+export 'project_draft_dto.dart';
 export 'project_file_dto.dart';
 export 'project_options.dart';
 export 'score_method.dart';
@@ -60,27 +65,120 @@ export 'settings.dart';
 export 'snp.dart';
 export 'snp_import_status.dart';
 export 'snp_usage_dto.dart';
+export 'usage_stats_dto.dart';
 export 'user_settings_dto.dart';
 export 'client.dart';
 
-class Protocol extends _isc.SerializationManager {
+class Protocol extends _isc.SerializationManager
+    implements _isc.ProtocolDeserializationProvider {
   Protocol._();
 
   factory Protocol() => _instance;
 
   static final Protocol _instance = Protocol._();
 
-  static String? getClassNameFromObjectJson(dynamic data) {
-    if (data is! Map) return null;
-    final className = data['__className__'] as String?;
-    return className;
-  }
+  @override
+  _isc.ProtocolDeserialization get deserializationMetadata =>
+      _isc.ProtocolDeserialization.cached(
+        this,
+        types: const [
+          _isc.getType<_ilu62sh8.AuthAdminStatusDto>,
+          _isc.getType<_i3pxz8st.AuthConfigDto>,
+          _isc.getType<_i9fqmmja.AuthUserDto>,
+          _isc.getType<_i50r13ns.CustomSnpRequestDto>,
+          _isc.getType<_itfzuhb7.DiskUsageDto>,
+          _isc.getType<_il9ya82w.BedCreationException>,
+          _isc.getType<_ix5u8j9t.ArgumentException>,
+          _isc.getType<_iua77lfj.FlumipFileNotFoundException>,
+          _isc.getType<_iq9wx7jy.ProjectAccessDeniedException>,
+          _isc.getType<_im3lr0ct.FlumipUserDto>,
+          _isc.getType<_ik3s3pjn.Genome>,
+          _isc.getType<_ifiazq2p.Project>,
+          _isc.getType<_i87lmv4r.ProjectDraftDto>,
+          _isc.getType<_ip1wvjxo.ProjectFileDto>,
+          _isc.getType<_i4kq7s26.ProjectOptions>,
+          _isc.getType<_iootg8bv.ScoreMethod>,
+          _isc.getType<_iy8r37ur.SearchHitDto>,
+          _isc.getType<_ia4xis23.SearchHitKind>,
+          _isc.getType<_ibmr8d9c.Settings>,
+          _isc.getType<_ip0fcn2o.Snp>,
+          _isc.getType<_iq9n7xnd.SnpImportStatus>,
+          _isc.getType<_i8stnodc.SnpUsageDto>,
+          _isc.getType<_ilbu8yd8.UsageStatsDto>,
+          _isc.getType<_igo562ik.UserSettingsDto>,
+          _isc.getType<_ilu62sh8.AuthAdminStatusDto?>,
+          _isc.getType<_i3pxz8st.AuthConfigDto?>,
+          _isc.getType<_i9fqmmja.AuthUserDto?>,
+          _isc.getType<_i50r13ns.CustomSnpRequestDto?>,
+          _isc.getType<_itfzuhb7.DiskUsageDto?>,
+          _isc.getType<_il9ya82w.BedCreationException?>,
+          _isc.getType<_ix5u8j9t.ArgumentException?>,
+          _isc.getType<_iua77lfj.FlumipFileNotFoundException?>,
+          _isc.getType<_iq9wx7jy.ProjectAccessDeniedException?>,
+          _isc.getType<_im3lr0ct.FlumipUserDto?>,
+          _isc.getType<_ik3s3pjn.Genome?>,
+          _isc.getType<_ifiazq2p.Project?>,
+          _isc.getType<_i87lmv4r.ProjectDraftDto?>,
+          _isc.getType<_ip1wvjxo.ProjectFileDto?>,
+          _isc.getType<_i4kq7s26.ProjectOptions?>,
+          _isc.getType<_iootg8bv.ScoreMethod?>,
+          _isc.getType<_iy8r37ur.SearchHitDto?>,
+          _isc.getType<_ia4xis23.SearchHitKind?>,
+          _isc.getType<_ibmr8d9c.Settings?>,
+          _isc.getType<_ip0fcn2o.Snp?>,
+          _isc.getType<_iq9n7xnd.SnpImportStatus?>,
+          _isc.getType<_i8stnodc.SnpUsageDto?>,
+          _isc.getType<_ilbu8yd8.UsageStatsDto?>,
+          _isc.getType<_igo562ik.UserSettingsDto?>,
+          _isc.getType<List<String>>,
+          _isc.getType<List<String>?>,
+          _isc.getType<List<_itfzuhb7.DiskUsageDto>>,
+          _isc.getType<List<String>>,
+          _isc.getType<List<_i5l1g0eo.ProjectFileDto>>,
+          _isc.getType<List<_ixuye8o9.Genome>>,
+          _isc.getType<List<_iumnx4id.Snp>>,
+          _isc.getType<List<_iqi8mkqf.Project>>,
+          _isc.getType<List<_i15z9m0g.FlumipUserDto>>,
+          _isc.getType<List<_i8y6t52d.SearchHitDto>>,
+          _isc.getType<List<_idqeum9a.SnpUsageDto>>,
+        ],
+        modules: const [],
+        classNames: const [
+          'AuthAdminStatusDto',
+          'AuthConfigDto',
+          'AuthUserDto',
+          'CustomSnpRequestDto',
+          'DiskUsageDto',
+          'BedCreationException',
+          'ArgumentException',
+          'FlumipFileNotFoundException',
+          'ProjectAccessDeniedException',
+          'FlumipUserDto',
+          'Genome',
+          'Project',
+          'ProjectDraftDto',
+          'ProjectFileDto',
+          'ProjectOptions',
+          'ScoreMethod',
+          'SearchHitDto',
+          'SearchHitKind',
+          'Settings',
+          'Snp',
+          'SnpImportStatus',
+          'SnpUsageDto',
+          'UsageStatsDto',
+          'UserSettingsDto',
+        ],
+      );
+
+  static String? getClassNameFromObjectJson(dynamic data) =>
+      _isc.ProtocolDeserialization.readClassName(data);
 
   @override
   T deserialize<T>(dynamic data, [Type? t]) {
     t ??= T;
-
-    final dataClassName = getClassNameFromObjectJson(data);
+    final rawDataClassName = _isc.ProtocolDeserialization.readClassName(data);
+    final dataClassName = rawDataClassName;
     if (dataClassName != null && dataClassName != getClassNameForType(t)) {
       try {
         return deserializeByClassName({
@@ -106,6 +204,9 @@ class Protocol extends _isc.SerializationManager {
     if (t == _i50r13ns.CustomSnpRequestDto) {
       return _i50r13ns.CustomSnpRequestDto.fromJson(data) as T;
     }
+    if (t == _itfzuhb7.DiskUsageDto) {
+      return _itfzuhb7.DiskUsageDto.fromJson(data) as T;
+    }
     if (t == _il9ya82w.BedCreationException) {
       return _il9ya82w.BedCreationException.fromJson(data) as T;
     }
@@ -126,6 +227,9 @@ class Protocol extends _isc.SerializationManager {
     }
     if (t == _ifiazq2p.Project) {
       return _ifiazq2p.Project.fromJson(data) as T;
+    }
+    if (t == _i87lmv4r.ProjectDraftDto) {
+      return _i87lmv4r.ProjectDraftDto.fromJson(data) as T;
     }
     if (t == _ip1wvjxo.ProjectFileDto) {
       return _ip1wvjxo.ProjectFileDto.fromJson(data) as T;
@@ -154,6 +258,9 @@ class Protocol extends _isc.SerializationManager {
     if (t == _i8stnodc.SnpUsageDto) {
       return _i8stnodc.SnpUsageDto.fromJson(data) as T;
     }
+    if (t == _ilbu8yd8.UsageStatsDto) {
+      return _ilbu8yd8.UsageStatsDto.fromJson(data) as T;
+    }
     if (t == _igo562ik.UserSettingsDto) {
       return _igo562ik.UserSettingsDto.fromJson(data) as T;
     }
@@ -173,6 +280,9 @@ class Protocol extends _isc.SerializationManager {
               ? _i50r13ns.CustomSnpRequestDto.fromJson(data)
               : null)
           as T;
+    }
+    if (t == _isc.getType<_itfzuhb7.DiskUsageDto?>()) {
+      return (data != null ? _itfzuhb7.DiskUsageDto.fromJson(data) : null) as T;
     }
     if (t == _isc.getType<_il9ya82w.BedCreationException?>()) {
       return (data != null
@@ -206,6 +316,10 @@ class Protocol extends _isc.SerializationManager {
     if (t == _isc.getType<_ifiazq2p.Project?>()) {
       return (data != null ? _ifiazq2p.Project.fromJson(data) : null) as T;
     }
+    if (t == _isc.getType<_i87lmv4r.ProjectDraftDto?>()) {
+      return (data != null ? _i87lmv4r.ProjectDraftDto.fromJson(data) : null)
+          as T;
+    }
     if (t == _isc.getType<_ip1wvjxo.ProjectFileDto?>()) {
       return (data != null ? _ip1wvjxo.ProjectFileDto.fromJson(data) : null)
           as T;
@@ -237,6 +351,10 @@ class Protocol extends _isc.SerializationManager {
     if (t == _isc.getType<_i8stnodc.SnpUsageDto?>()) {
       return (data != null ? _i8stnodc.SnpUsageDto.fromJson(data) : null) as T;
     }
+    if (t == _isc.getType<_ilbu8yd8.UsageStatsDto?>()) {
+      return (data != null ? _ilbu8yd8.UsageStatsDto.fromJson(data) : null)
+          as T;
+    }
     if (t == _isc.getType<_igo562ik.UserSettingsDto?>()) {
       return (data != null ? _igo562ik.UserSettingsDto.fromJson(data) : null)
           as T;
@@ -248,6 +366,12 @@ class Protocol extends _isc.SerializationManager {
       return (data != null
               ? (data as List).map((e) => deserialize<String>(e)).toList()
               : null)
+          as T;
+    }
+    if (t == List<_itfzuhb7.DiskUsageDto>) {
+      return (data as List)
+              .map((e) => deserialize<_itfzuhb7.DiskUsageDto>(e))
+              .toList()
           as T;
     }
     if (t == List<String>) {
@@ -302,6 +426,7 @@ class Protocol extends _isc.SerializationManager {
       _i3pxz8st.AuthConfigDto => 'AuthConfigDto',
       _i9fqmmja.AuthUserDto => 'AuthUserDto',
       _i50r13ns.CustomSnpRequestDto => 'CustomSnpRequestDto',
+      _itfzuhb7.DiskUsageDto => 'DiskUsageDto',
       _il9ya82w.BedCreationException => 'BedCreationException',
       _ix5u8j9t.ArgumentException => 'ArgumentException',
       _iua77lfj.FlumipFileNotFoundException => 'FlumipFileNotFoundException',
@@ -309,6 +434,7 @@ class Protocol extends _isc.SerializationManager {
       _im3lr0ct.FlumipUserDto => 'FlumipUserDto',
       _ik3s3pjn.Genome => 'Genome',
       _ifiazq2p.Project => 'Project',
+      _i87lmv4r.ProjectDraftDto => 'ProjectDraftDto',
       _ip1wvjxo.ProjectFileDto => 'ProjectFileDto',
       _i4kq7s26.ProjectOptions => 'ProjectOptions',
       _iootg8bv.ScoreMethod => 'ScoreMethod',
@@ -318,6 +444,7 @@ class Protocol extends _isc.SerializationManager {
       _ip0fcn2o.Snp => 'Snp',
       _iq9n7xnd.SnpImportStatus => 'SnpImportStatus',
       _i8stnodc.SnpUsageDto => 'SnpUsageDto',
+      _ilbu8yd8.UsageStatsDto => 'UsageStatsDto',
       _igo562ik.UserSettingsDto => 'UserSettingsDto',
       _ => null,
     };
@@ -341,6 +468,8 @@ class Protocol extends _isc.SerializationManager {
         return 'AuthUserDto';
       case _i50r13ns.CustomSnpRequestDto():
         return 'CustomSnpRequestDto';
+      case _itfzuhb7.DiskUsageDto():
+        return 'DiskUsageDto';
       case _il9ya82w.BedCreationException():
         return 'BedCreationException';
       case _ix5u8j9t.ArgumentException():
@@ -355,6 +484,8 @@ class Protocol extends _isc.SerializationManager {
         return 'Genome';
       case _ifiazq2p.Project():
         return 'Project';
+      case _i87lmv4r.ProjectDraftDto():
+        return 'ProjectDraftDto';
       case _ip1wvjxo.ProjectFileDto():
         return 'ProjectFileDto';
       case _i4kq7s26.ProjectOptions():
@@ -373,6 +504,8 @@ class Protocol extends _isc.SerializationManager {
         return 'SnpImportStatus';
       case _i8stnodc.SnpUsageDto():
         return 'SnpUsageDto';
+      case _ilbu8yd8.UsageStatsDto():
+        return 'UsageStatsDto';
       case _igo562ik.UserSettingsDto():
         return 'UserSettingsDto';
     }
@@ -397,6 +530,9 @@ class Protocol extends _isc.SerializationManager {
     if (dataClassName == 'CustomSnpRequestDto') {
       return deserialize<_i50r13ns.CustomSnpRequestDto>(data['data']);
     }
+    if (dataClassName == 'DiskUsageDto') {
+      return deserialize<_itfzuhb7.DiskUsageDto>(data['data']);
+    }
     if (dataClassName == 'BedCreationException') {
       return deserialize<_il9ya82w.BedCreationException>(data['data']);
     }
@@ -417,6 +553,9 @@ class Protocol extends _isc.SerializationManager {
     }
     if (dataClassName == 'Project') {
       return deserialize<_ifiazq2p.Project>(data['data']);
+    }
+    if (dataClassName == 'ProjectDraftDto') {
+      return deserialize<_i87lmv4r.ProjectDraftDto>(data['data']);
     }
     if (dataClassName == 'ProjectFileDto') {
       return deserialize<_ip1wvjxo.ProjectFileDto>(data['data']);
@@ -444,6 +583,9 @@ class Protocol extends _isc.SerializationManager {
     }
     if (dataClassName == 'SnpUsageDto') {
       return deserialize<_i8stnodc.SnpUsageDto>(data['data']);
+    }
+    if (dataClassName == 'UsageStatsDto') {
+      return deserialize<_ilbu8yd8.UsageStatsDto>(data['data']);
     }
     if (dataClassName == 'UserSettingsDto') {
       return deserialize<_igo562ik.UserSettingsDto>(data['data']);

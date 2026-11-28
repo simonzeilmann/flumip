@@ -27,6 +27,7 @@ import 'auth_flow.dart' as _iopq1986;
 import 'auth_session.dart' as _i1cqtl3u;
 import 'auth_user_dto.dart' as _i9fqmmja;
 import 'custom_snp_request_dto.dart' as _i50r13ns;
+import 'disk_usage_dto.dart' as _itfzuhb7;
 import 'exceptions/argument_exception.dart' as _ix5u8j9t;
 import 'exceptions/flumip_file_not_found_exception.dart' as _iua77lfj;
 import 'exceptions/GenomeExceptions/bed_creation_exception.dart' as _il9ya82w;
@@ -35,7 +36,9 @@ import 'flumip_user.dart' as _ijkt6zbv;
 import 'flumip_user_dto.dart' as _im3lr0ct;
 import 'genome.dart' as _ik3s3pjn;
 import 'project.dart' as _ifiazq2p;
+import 'project_draft_dto.dart' as _i87lmv4r;
 import 'project_file_dto.dart' as _ip1wvjxo;
+import 'project_grant.dart' as _i45tws7n;
 import 'project_options.dart' as _i4kq7s26;
 import 'score_method.dart' as _iootg8bv;
 import 'search_hit_dto.dart' as _iy8r37ur;
@@ -44,6 +47,7 @@ import 'settings.dart' as _ibmr8d9c;
 import 'snp.dart' as _ip0fcn2o;
 import 'snp_import_status.dart' as _iq9n7xnd;
 import 'snp_usage_dto.dart' as _i8stnodc;
+import 'usage_stats_dto.dart' as _ilbu8yd8;
 import 'user_settings_dto.dart' as _igo562ik;
 export 'auth_admin_status_dto.dart';
 export 'auth_api_token.dart';
@@ -52,6 +56,7 @@ export 'auth_flow.dart';
 export 'auth_session.dart';
 export 'auth_user_dto.dart';
 export 'custom_snp_request_dto.dart';
+export 'disk_usage_dto.dart';
 export 'exceptions/GenomeExceptions/bed_creation_exception.dart';
 export 'exceptions/argument_exception.dart';
 export 'exceptions/flumip_file_not_found_exception.dart';
@@ -60,7 +65,9 @@ export 'flumip_user.dart';
 export 'flumip_user_dto.dart';
 export 'genome.dart';
 export 'project.dart';
+export 'project_draft_dto.dart';
 export 'project_file_dto.dart';
+export 'project_grant.dart';
 export 'project_options.dart';
 export 'score_method.dart';
 export 'search_hit_dto.dart';
@@ -69,14 +76,125 @@ export 'settings.dart';
 export 'snp.dart';
 export 'snp_import_status.dart';
 export 'snp_usage_dto.dart';
+export 'usage_stats_dto.dart';
 export 'user_settings_dto.dart';
 
-class Protocol extends _is.DatabaseSerializationManager {
+class Protocol extends _is.DatabaseSerializationManager
+    implements _is.DatabaseProtocolDeserializationProvider {
   Protocol._();
 
   factory Protocol() => _instance;
 
   static final Protocol _instance = Protocol._();
+
+  @override
+  _is.ProtocolDeserialization get deserializationMetadata =>
+      _is.ProtocolDeserialization.cached(
+        this,
+        types: const [
+          _is.getType<_ilu62sh8.AuthAdminStatusDto>,
+          _is.getType<_i1qrzley.AuthApiToken>,
+          _is.getType<_i3pxz8st.AuthConfigDto>,
+          _is.getType<_iopq1986.AuthFlow>,
+          _is.getType<_i1cqtl3u.AuthSession>,
+          _is.getType<_i9fqmmja.AuthUserDto>,
+          _is.getType<_i50r13ns.CustomSnpRequestDto>,
+          _is.getType<_itfzuhb7.DiskUsageDto>,
+          _is.getType<_il9ya82w.BedCreationException>,
+          _is.getType<_ix5u8j9t.ArgumentException>,
+          _is.getType<_iua77lfj.FlumipFileNotFoundException>,
+          _is.getType<_iq9wx7jy.ProjectAccessDeniedException>,
+          _is.getType<_ijkt6zbv.FlumipUser>,
+          _is.getType<_im3lr0ct.FlumipUserDto>,
+          _is.getType<_ik3s3pjn.Genome>,
+          _is.getType<_ifiazq2p.Project>,
+          _is.getType<_i87lmv4r.ProjectDraftDto>,
+          _is.getType<_ip1wvjxo.ProjectFileDto>,
+          _is.getType<_i45tws7n.ProjectGrant>,
+          _is.getType<_i4kq7s26.ProjectOptions>,
+          _is.getType<_iootg8bv.ScoreMethod>,
+          _is.getType<_iy8r37ur.SearchHitDto>,
+          _is.getType<_ia4xis23.SearchHitKind>,
+          _is.getType<_ibmr8d9c.Settings>,
+          _is.getType<_ip0fcn2o.Snp>,
+          _is.getType<_iq9n7xnd.SnpImportStatus>,
+          _is.getType<_i8stnodc.SnpUsageDto>,
+          _is.getType<_ilbu8yd8.UsageStatsDto>,
+          _is.getType<_igo562ik.UserSettingsDto>,
+          _is.getType<_ilu62sh8.AuthAdminStatusDto?>,
+          _is.getType<_i1qrzley.AuthApiToken?>,
+          _is.getType<_i3pxz8st.AuthConfigDto?>,
+          _is.getType<_iopq1986.AuthFlow?>,
+          _is.getType<_i1cqtl3u.AuthSession?>,
+          _is.getType<_i9fqmmja.AuthUserDto?>,
+          _is.getType<_i50r13ns.CustomSnpRequestDto?>,
+          _is.getType<_itfzuhb7.DiskUsageDto?>,
+          _is.getType<_il9ya82w.BedCreationException?>,
+          _is.getType<_ix5u8j9t.ArgumentException?>,
+          _is.getType<_iua77lfj.FlumipFileNotFoundException?>,
+          _is.getType<_iq9wx7jy.ProjectAccessDeniedException?>,
+          _is.getType<_ijkt6zbv.FlumipUser?>,
+          _is.getType<_im3lr0ct.FlumipUserDto?>,
+          _is.getType<_ik3s3pjn.Genome?>,
+          _is.getType<_ifiazq2p.Project?>,
+          _is.getType<_i87lmv4r.ProjectDraftDto?>,
+          _is.getType<_ip1wvjxo.ProjectFileDto?>,
+          _is.getType<_i45tws7n.ProjectGrant?>,
+          _is.getType<_i4kq7s26.ProjectOptions?>,
+          _is.getType<_iootg8bv.ScoreMethod?>,
+          _is.getType<_iy8r37ur.SearchHitDto?>,
+          _is.getType<_ia4xis23.SearchHitKind?>,
+          _is.getType<_ibmr8d9c.Settings?>,
+          _is.getType<_ip0fcn2o.Snp?>,
+          _is.getType<_iq9n7xnd.SnpImportStatus?>,
+          _is.getType<_i8stnodc.SnpUsageDto?>,
+          _is.getType<_ilbu8yd8.UsageStatsDto?>,
+          _is.getType<_igo562ik.UserSettingsDto?>,
+          _is.getType<List<String>>,
+          _is.getType<List<String>?>,
+          _is.getType<List<_itfzuhb7.DiskUsageDto>>,
+          _is.getType<List<String>>,
+          _is.getType<List<_iaw3nq06.ProjectFileDto>>,
+          _is.getType<List<_i2jfp72f.Genome>>,
+          _is.getType<List<_icqkl7md.Snp>>,
+          _is.getType<List<_idblq1ye.Project>>,
+          _is.getType<List<_ipn4uvlw.FlumipUserDto>>,
+          _is.getType<List<_ih1e1b1z.SearchHitDto>>,
+          _is.getType<List<_ivyy2rnq.SnpUsageDto>>,
+        ],
+        modules: const [_isp.Protocol.new],
+        classNames: const [
+          'AuthAdminStatusDto',
+          'AuthApiToken',
+          'AuthConfigDto',
+          'AuthFlow',
+          'AuthSession',
+          'AuthUserDto',
+          'CustomSnpRequestDto',
+          'DiskUsageDto',
+          'BedCreationException',
+          'ArgumentException',
+          'FlumipFileNotFoundException',
+          'ProjectAccessDeniedException',
+          'FlumipUser',
+          'FlumipUserDto',
+          'Genome',
+          'Project',
+          'ProjectDraftDto',
+          'ProjectFileDto',
+          'ProjectGrant',
+          'ProjectOptions',
+          'ScoreMethod',
+          'SearchHitDto',
+          'SearchHitKind',
+          'Settings',
+          'Snp',
+          'SnpImportStatus',
+          'SnpUsageDto',
+          'UsageStatsDto',
+          'UserSettingsDto',
+        ],
+      );
 
   static List<_isp.TableDefinition> get targetTableDefinitions => [
     _isp.TableDefinition(
@@ -112,6 +230,13 @@ class Protocol extends _is.DatabaseSerializationManager {
         ),
         _isp.ColumnDefinition(
           name: 'isAdmin',
+          columnType: _isp.ColumnType.boolean,
+          isNullable: false,
+          dartType: 'bool',
+          columnDefault: 'false',
+        ),
+        _isp.ColumnDefinition(
+          name: 'isGuest',
           columnType: _isp.ColumnType.boolean,
           isNullable: false,
           dartType: 'bool',
@@ -313,6 +438,13 @@ class Protocol extends _is.DatabaseSerializationManager {
           dartType: 'List<String>?',
         ),
         _isp.ColumnDefinition(
+          name: 'isGuest',
+          columnType: _isp.ColumnType.boolean,
+          isNullable: false,
+          dartType: 'bool',
+          columnDefault: 'false',
+        ),
+        _isp.ColumnDefinition(
           name: 'created',
           columnType: _isp.ColumnType.timestampWithoutTimeZone,
           isNullable: false,
@@ -418,6 +550,18 @@ class Protocol extends _is.DatabaseSerializationManager {
           columnType: _isp.ColumnType.json,
           isNullable: true,
           dartType: 'List<String>?',
+        ),
+        _isp.ColumnDefinition(
+          name: 'termsAcceptedAt',
+          columnType: _isp.ColumnType.timestampWithoutTimeZone,
+          isNullable: true,
+          dartType: 'DateTime?',
+        ),
+        _isp.ColumnDefinition(
+          name: 'termsVersion',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: true,
+          dartType: 'int?',
         ),
         _isp.ColumnDefinition(
           name: 'created',
@@ -642,6 +786,31 @@ class Protocol extends _is.DatabaseSerializationManager {
           dartType: 'String?',
         ),
         _isp.ColumnDefinition(
+          name: 'shareToken',
+          columnType: _isp.ColumnType.text,
+          isNullable: true,
+          dartType: 'String?',
+        ),
+        _isp.ColumnDefinition(
+          name: 'expires',
+          columnType: _isp.ColumnType.timestampWithoutTimeZone,
+          isNullable: true,
+          dartType: 'DateTime?',
+        ),
+        _isp.ColumnDefinition(
+          name: 'keptIndefinitely',
+          columnType: _isp.ColumnType.boolean,
+          isNullable: false,
+          dartType: 'bool',
+          columnDefault: 'false',
+        ),
+        _isp.ColumnDefinition(
+          name: 'queuedAt',
+          columnType: _isp.ColumnType.timestampWithoutTimeZone,
+          isNullable: true,
+          dartType: 'DateTime?',
+        ),
+        _isp.ColumnDefinition(
           name: 'genes',
           columnType: _isp.ColumnType.json,
           isNullable: true,
@@ -768,6 +937,108 @@ class Protocol extends _is.DatabaseSerializationManager {
           ],
           type: 'btree',
           isUnique: true,
+          isPrimary: false,
+        ),
+        _isp.IndexDefinition(
+          indexName: 'project_share_token_idx',
+          tableSpace: null,
+          elements: [
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'shareToken',
+            ),
+          ],
+          type: 'btree',
+          isUnique: true,
+          isPrimary: false,
+        ),
+      ],
+      managed: true,
+    ),
+    _isp.TableDefinition(
+      name: 'project_grant',
+      dartName: 'ProjectGrant',
+      schema: 'public',
+      module: 'flumip',
+      columns: [
+        _isp.ColumnDefinition(
+          name: 'id',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int?',
+          columnDefault: 'serial',
+        ),
+        _isp.ColumnDefinition(
+          name: 'projectId',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+        ),
+        _isp.ColumnDefinition(
+          name: 'userId',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+        ),
+        _isp.ColumnDefinition(
+          name: 'created',
+          columnType: _isp.ColumnType.timestampWithoutTimeZone,
+          isNullable: false,
+          dartType: 'DateTime',
+          columnDefault: 'now',
+        ),
+      ],
+      foreignKeys: [
+        _isp.ForeignKeyDefinition(
+          constraintName: 'project_grant_fk_0',
+          columns: ['projectId'],
+          referenceTable: 'project',
+          referenceTableSchema: 'public',
+          referenceColumns: ['id'],
+          onUpdate: _isp.ForeignKeyAction.noAction,
+          onDelete: _isp.ForeignKeyAction.cascade,
+          matchType: null,
+        ),
+        _isp.ForeignKeyDefinition(
+          constraintName: 'project_grant_fk_1',
+          columns: ['userId'],
+          referenceTable: 'flumip_user',
+          referenceTableSchema: 'public',
+          referenceColumns: ['id'],
+          onUpdate: _isp.ForeignKeyAction.noAction,
+          onDelete: _isp.ForeignKeyAction.cascade,
+          matchType: null,
+        ),
+      ],
+      indexes: [
+        _isp.IndexDefinition(
+          indexName: 'project_grant_pair_idx',
+          tableSpace: null,
+          elements: [
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'projectId',
+            ),
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'userId',
+            ),
+          ],
+          type: 'btree',
+          isUnique: true,
+          isPrimary: false,
+        ),
+        _isp.IndexDefinition(
+          indexName: 'project_grant_user_idx',
+          tableSpace: null,
+          elements: [
+            _isp.IndexElementDefinition(
+              type: _isp.IndexElementDefinitionType.column,
+              definition: 'userId',
+            ),
+          ],
+          type: 'btree',
+          isUnique: false,
           isPrimary: false,
         ),
       ],
@@ -1013,18 +1284,95 @@ class Protocol extends _is.DatabaseSerializationManager {
           columnDefault: 'serial',
         ),
         _isp.ColumnDefinition(
-          name: 'demoMode',
+          name: 'projectRetentionHours',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '48',
+        ),
+        _isp.ColumnDefinition(
+          name: 'publicMode',
           columnType: _isp.ColumnType.boolean,
           isNullable: false,
           dartType: 'bool',
           columnDefault: 'false',
         ),
         _isp.ColumnDefinition(
-          name: 'demoModeRetentionHours',
+          name: 'maxProjectLifetimeDays',
           columnType: _isp.ColumnType.bigint,
           isNullable: false,
           dartType: 'int',
-          columnDefault: '168',
+          columnDefault: '14',
+        ),
+        _isp.ColumnDefinition(
+          name: 'guestMaxProjects',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '10',
+        ),
+        _isp.ColumnDefinition(
+          name: 'guestSnpMaxMegabytes',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '10',
+        ),
+        _isp.ColumnDefinition(
+          name: 'guestMaxSnps',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '3',
+        ),
+        _isp.ColumnDefinition(
+          name: 'guestSnpRetentionDays',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '7',
+        ),
+        _isp.ColumnDefinition(
+          name: 'termsVersion',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '1',
+        ),
+        _isp.ColumnDefinition(
+          name: 'publicNoticeText',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+          columnDefault: '\'\'',
+        ),
+        _isp.ColumnDefinition(
+          name: 'imprintUrl',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+          columnDefault: '\'\'',
+        ),
+        _isp.ColumnDefinition(
+          name: 'privacyUrl',
+          columnType: _isp.ColumnType.text,
+          isNullable: false,
+          dartType: 'String',
+          columnDefault: '\'\'',
+        ),
+        _isp.ColumnDefinition(
+          name: 'maxConcurrentRuns',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '0',
+        ),
+        _isp.ColumnDefinition(
+          name: 'maxBwaThreads',
+          columnType: _isp.ColumnType.bigint,
+          isNullable: false,
+          dartType: 'int',
+          columnDefault: '0',
         ),
         _isp.ColumnDefinition(
           name: 'baseDir',
@@ -1348,6 +1696,12 @@ class Protocol extends _is.DatabaseSerializationManager {
           dartType: 'DateTime',
           columnDefault: 'now',
         ),
+        _isp.ColumnDefinition(
+          name: 'expires',
+          columnType: _isp.ColumnType.timestampWithoutTimeZone,
+          isNullable: true,
+          dartType: 'DateTime?',
+        ),
       ],
       foreignKeys: [
         _isp.ForeignKeyDefinition(
@@ -1417,17 +1771,14 @@ class Protocol extends _is.DatabaseSerializationManager {
     ..._isp.Protocol.targetTableDefinitions,
   ];
 
-  static String? getClassNameFromObjectJson(dynamic data) {
-    if (data is! Map) return null;
-    final className = data['__className__'] as String?;
-    return className;
-  }
+  static String? getClassNameFromObjectJson(dynamic data) =>
+      _is.ProtocolDeserialization.readClassName(data);
 
   @override
   T deserialize<T>(dynamic data, [Type? t]) {
     t ??= T;
-
-    final dataClassName = getClassNameFromObjectJson(data);
+    final rawDataClassName = _is.ProtocolDeserialization.readClassName(data);
+    final dataClassName = rawDataClassName;
     if (dataClassName != null && dataClassName != getClassNameForType(t)) {
       try {
         return deserializeByClassName({
@@ -1462,6 +1813,9 @@ class Protocol extends _is.DatabaseSerializationManager {
     if (t == _i50r13ns.CustomSnpRequestDto) {
       return _i50r13ns.CustomSnpRequestDto.fromJson(data) as T;
     }
+    if (t == _itfzuhb7.DiskUsageDto) {
+      return _itfzuhb7.DiskUsageDto.fromJson(data) as T;
+    }
     if (t == _il9ya82w.BedCreationException) {
       return _il9ya82w.BedCreationException.fromJson(data) as T;
     }
@@ -1486,8 +1840,14 @@ class Protocol extends _is.DatabaseSerializationManager {
     if (t == _ifiazq2p.Project) {
       return _ifiazq2p.Project.fromJson(data) as T;
     }
+    if (t == _i87lmv4r.ProjectDraftDto) {
+      return _i87lmv4r.ProjectDraftDto.fromJson(data) as T;
+    }
     if (t == _ip1wvjxo.ProjectFileDto) {
       return _ip1wvjxo.ProjectFileDto.fromJson(data) as T;
+    }
+    if (t == _i45tws7n.ProjectGrant) {
+      return _i45tws7n.ProjectGrant.fromJson(data) as T;
     }
     if (t == _i4kq7s26.ProjectOptions) {
       return _i4kq7s26.ProjectOptions.fromJson(data) as T;
@@ -1512,6 +1872,9 @@ class Protocol extends _is.DatabaseSerializationManager {
     }
     if (t == _i8stnodc.SnpUsageDto) {
       return _i8stnodc.SnpUsageDto.fromJson(data) as T;
+    }
+    if (t == _ilbu8yd8.UsageStatsDto) {
+      return _ilbu8yd8.UsageStatsDto.fromJson(data) as T;
     }
     if (t == _igo562ik.UserSettingsDto) {
       return _igo562ik.UserSettingsDto.fromJson(data) as T;
@@ -1541,6 +1904,9 @@ class Protocol extends _is.DatabaseSerializationManager {
               ? _i50r13ns.CustomSnpRequestDto.fromJson(data)
               : null)
           as T;
+    }
+    if (t == _is.getType<_itfzuhb7.DiskUsageDto?>()) {
+      return (data != null ? _itfzuhb7.DiskUsageDto.fromJson(data) : null) as T;
     }
     if (t == _is.getType<_il9ya82w.BedCreationException?>()) {
       return (data != null
@@ -1577,9 +1943,16 @@ class Protocol extends _is.DatabaseSerializationManager {
     if (t == _is.getType<_ifiazq2p.Project?>()) {
       return (data != null ? _ifiazq2p.Project.fromJson(data) : null) as T;
     }
+    if (t == _is.getType<_i87lmv4r.ProjectDraftDto?>()) {
+      return (data != null ? _i87lmv4r.ProjectDraftDto.fromJson(data) : null)
+          as T;
+    }
     if (t == _is.getType<_ip1wvjxo.ProjectFileDto?>()) {
       return (data != null ? _ip1wvjxo.ProjectFileDto.fromJson(data) : null)
           as T;
+    }
+    if (t == _is.getType<_i45tws7n.ProjectGrant?>()) {
+      return (data != null ? _i45tws7n.ProjectGrant.fromJson(data) : null) as T;
     }
     if (t == _is.getType<_i4kq7s26.ProjectOptions?>()) {
       return (data != null ? _i4kq7s26.ProjectOptions.fromJson(data) : null)
@@ -1608,6 +1981,10 @@ class Protocol extends _is.DatabaseSerializationManager {
     if (t == _is.getType<_i8stnodc.SnpUsageDto?>()) {
       return (data != null ? _i8stnodc.SnpUsageDto.fromJson(data) : null) as T;
     }
+    if (t == _is.getType<_ilbu8yd8.UsageStatsDto?>()) {
+      return (data != null ? _ilbu8yd8.UsageStatsDto.fromJson(data) : null)
+          as T;
+    }
     if (t == _is.getType<_igo562ik.UserSettingsDto?>()) {
       return (data != null ? _igo562ik.UserSettingsDto.fromJson(data) : null)
           as T;
@@ -1619,6 +1996,12 @@ class Protocol extends _is.DatabaseSerializationManager {
       return (data != null
               ? (data as List).map((e) => deserialize<String>(e)).toList()
               : null)
+          as T;
+    }
+    if (t == List<_itfzuhb7.DiskUsageDto>) {
+      return (data as List)
+              .map((e) => deserialize<_itfzuhb7.DiskUsageDto>(e))
+              .toList()
           as T;
     }
     if (t == List<String>) {
@@ -1664,9 +2047,16 @@ class Protocol extends _is.DatabaseSerializationManager {
               .toList()
           as T;
     }
-    try {
-      return _isp.Protocol().deserialize<T>(data, t);
-    } on _is.DeserializationTypeNotFoundException catch (_) {}
+    final modules = deserializationMetadata.modulesForDeserialization(
+      t,
+      className: rawDataClassName,
+    );
+    for (final module in modules) {
+      try {
+        return module.deserialize<T>(data, t);
+      } on _is.DeserializationTypeNotFoundException catch (_) {}
+    }
+
     return super.deserialize<T>(data, t);
   }
 
@@ -1679,6 +2069,7 @@ class Protocol extends _is.DatabaseSerializationManager {
       _i1cqtl3u.AuthSession => 'AuthSession',
       _i9fqmmja.AuthUserDto => 'AuthUserDto',
       _i50r13ns.CustomSnpRequestDto => 'CustomSnpRequestDto',
+      _itfzuhb7.DiskUsageDto => 'DiskUsageDto',
       _il9ya82w.BedCreationException => 'BedCreationException',
       _ix5u8j9t.ArgumentException => 'ArgumentException',
       _iua77lfj.FlumipFileNotFoundException => 'FlumipFileNotFoundException',
@@ -1687,7 +2078,9 @@ class Protocol extends _is.DatabaseSerializationManager {
       _im3lr0ct.FlumipUserDto => 'FlumipUserDto',
       _ik3s3pjn.Genome => 'Genome',
       _ifiazq2p.Project => 'Project',
+      _i87lmv4r.ProjectDraftDto => 'ProjectDraftDto',
       _ip1wvjxo.ProjectFileDto => 'ProjectFileDto',
+      _i45tws7n.ProjectGrant => 'ProjectGrant',
       _i4kq7s26.ProjectOptions => 'ProjectOptions',
       _iootg8bv.ScoreMethod => 'ScoreMethod',
       _iy8r37ur.SearchHitDto => 'SearchHitDto',
@@ -1696,6 +2089,7 @@ class Protocol extends _is.DatabaseSerializationManager {
       _ip0fcn2o.Snp => 'Snp',
       _iq9n7xnd.SnpImportStatus => 'SnpImportStatus',
       _i8stnodc.SnpUsageDto => 'SnpUsageDto',
+      _ilbu8yd8.UsageStatsDto => 'UsageStatsDto',
       _igo562ik.UserSettingsDto => 'UserSettingsDto',
       _ => null,
     };
@@ -1725,6 +2119,8 @@ class Protocol extends _is.DatabaseSerializationManager {
         return 'AuthUserDto';
       case _i50r13ns.CustomSnpRequestDto():
         return 'CustomSnpRequestDto';
+      case _itfzuhb7.DiskUsageDto():
+        return 'DiskUsageDto';
       case _il9ya82w.BedCreationException():
         return 'BedCreationException';
       case _ix5u8j9t.ArgumentException():
@@ -1741,8 +2137,12 @@ class Protocol extends _is.DatabaseSerializationManager {
         return 'Genome';
       case _ifiazq2p.Project():
         return 'Project';
+      case _i87lmv4r.ProjectDraftDto():
+        return 'ProjectDraftDto';
       case _ip1wvjxo.ProjectFileDto():
         return 'ProjectFileDto';
+      case _i45tws7n.ProjectGrant():
+        return 'ProjectGrant';
       case _i4kq7s26.ProjectOptions():
         return 'ProjectOptions';
       case _iootg8bv.ScoreMethod():
@@ -1759,6 +2159,8 @@ class Protocol extends _is.DatabaseSerializationManager {
         return 'SnpImportStatus';
       case _i8stnodc.SnpUsageDto():
         return 'SnpUsageDto';
+      case _ilbu8yd8.UsageStatsDto():
+        return 'UsageStatsDto';
       case _igo562ik.UserSettingsDto():
         return 'UserSettingsDto';
     }
@@ -1796,6 +2198,9 @@ class Protocol extends _is.DatabaseSerializationManager {
     if (dataClassName == 'CustomSnpRequestDto') {
       return deserialize<_i50r13ns.CustomSnpRequestDto>(data['data']);
     }
+    if (dataClassName == 'DiskUsageDto') {
+      return deserialize<_itfzuhb7.DiskUsageDto>(data['data']);
+    }
     if (dataClassName == 'BedCreationException') {
       return deserialize<_il9ya82w.BedCreationException>(data['data']);
     }
@@ -1820,8 +2225,14 @@ class Protocol extends _is.DatabaseSerializationManager {
     if (dataClassName == 'Project') {
       return deserialize<_ifiazq2p.Project>(data['data']);
     }
+    if (dataClassName == 'ProjectDraftDto') {
+      return deserialize<_i87lmv4r.ProjectDraftDto>(data['data']);
+    }
     if (dataClassName == 'ProjectFileDto') {
       return deserialize<_ip1wvjxo.ProjectFileDto>(data['data']);
+    }
+    if (dataClassName == 'ProjectGrant') {
+      return deserialize<_i45tws7n.ProjectGrant>(data['data']);
     }
     if (dataClassName == 'ProjectOptions') {
       return deserialize<_i4kq7s26.ProjectOptions>(data['data']);
@@ -1847,12 +2258,17 @@ class Protocol extends _is.DatabaseSerializationManager {
     if (dataClassName == 'SnpUsageDto') {
       return deserialize<_i8stnodc.SnpUsageDto>(data['data']);
     }
+    if (dataClassName == 'UsageStatsDto') {
+      return deserialize<_ilbu8yd8.UsageStatsDto>(data['data']);
+    }
     if (dataClassName == 'UserSettingsDto') {
       return deserialize<_igo562ik.UserSettingsDto>(data['data']);
     }
     if (dataClassName.startsWith('serverpod.')) {
-      data['className'] = dataClassName.substring(10);
-      return _isp.Protocol().deserializeByClassName(data);
+      return _isp.Protocol().deserializeByClassName({
+        ...data,
+        'className': dataClassName.substring(10),
+      });
     }
     return super.deserializeByClassName(data);
   }
@@ -1878,6 +2294,8 @@ class Protocol extends _is.DatabaseSerializationManager {
         return _ik3s3pjn.Genome.t;
       case _ifiazq2p.Project:
         return _ifiazq2p.Project.t;
+      case _i45tws7n.ProjectGrant:
+        return _i45tws7n.ProjectGrant.t;
       case _i4kq7s26.ProjectOptions:
         return _i4kq7s26.ProjectOptions.t;
       case _ibmr8d9c.Settings:

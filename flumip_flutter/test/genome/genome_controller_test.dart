@@ -236,6 +236,98 @@ void main() {
     });
   });
 
+  group('opening the first genome', () {
+    test('opens the first category and its first genome', () async {
+      final h = Harness(
+        categories: ['Mus musculus', 'Homo sapiens'],
+        genomes: [
+          genomeFixture(id: 2, name: 'hs1'),
+          genomeFixture(id: 3, name: 'hg38'),
+        ],
+      );
+      await h.controller.load();
+
+      await h.controller.selectFirstGenome();
+
+      // Both sorted: categories alphabetically, genomes by name.
+      expect(h.controller.expandedCategory, 'Homo sapiens');
+      expect(h.calls, contains('genome 3'));
+    });
+
+    test('keeps a category the reader already opened', () async {
+      final h = Harness(categories: ['Homo sapiens', 'Mus musculus']);
+      await h.controller.load();
+      await h.controller.toggleCategory('Mus musculus');
+
+      await h.controller.selectFirstGenome();
+
+      expect(h.controller.expandedCategory, 'Mus musculus');
+      expect(h.controller.selectedGenome, isNotNull);
+    });
+
+    test('does nothing once a genome has been chosen', () async {
+      final h = Harness(genomes: [genomeFixture(id: 3, name: 'hg38')]);
+      await h.controller.load();
+      h.controller.selectGenome(genomeFixture(id: 9));
+      await pumpEventQueue();
+      h.calls.clear();
+
+      await h.controller.selectFirstGenome();
+
+      expect(h.calls, isEmpty);
+    });
+
+    test('⚠️ a click while the category loads wins', () async {
+      final h = Harness(genomes: [genomeFixture(id: 3, name: 'hg38')]);
+      await h.controller.load();
+
+      final first = h.controller.selectFirstGenome();
+      h.controller.selectGenome(genomeFixture(id: 9));
+      await first;
+      await pumpEventQueue();
+
+      expect(h.calls, isNot(contains('genome 3')));
+    });
+
+    test('⚠️ a search result still in flight wins', () async {
+      final h = Harness(genomes: [genomeFixture(id: 3, name: 'hg38')])
+        ..genomeGate = Completer<Genome>();
+      await h.controller.load();
+
+      final reveal = h.controller.revealGenome(9, null);
+      await h.controller.selectFirstGenome();
+      h.genomeGate!.complete(genomeFixture(id: 9));
+      await reveal;
+
+      expect(h.calls, isNot(contains('genome 3')));
+      expect(h.controller.selectedGenome!.id, 9);
+    });
+
+    test('runs at most once', () async {
+      final h = Harness();
+      await h.controller.load();
+      await h.controller.selectFirstGenome();
+      await pumpEventQueue();
+      h.controller.clearSelection();
+      h.calls.clear();
+
+      await h.controller.selectFirstGenome();
+
+      expect(h.controller.selectedGenome, isNull);
+      expect(h.calls, isEmpty);
+    });
+
+    test('an empty library selects nothing', () async {
+      final h = Harness(categories: []);
+      await h.controller.load();
+
+      await h.controller.selectFirstGenome();
+
+      expect(h.controller.selectedGenome, isNull);
+      expect(h.controller.expandedCategory, isNull);
+    });
+  });
+
   group('revealing a genome from a search result', () {
     test('it opens the category and selects the genome', () async {
       final h = Harness(genome: genomeFixture(id: 7, name: 'mm39'));

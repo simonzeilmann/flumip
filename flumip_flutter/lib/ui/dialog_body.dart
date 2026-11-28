@@ -1,4 +1,6 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'theme.dart';
 
 /// A dialog body of a chosen width that still fits on a narrow window.
 ///
@@ -10,8 +12,9 @@ import 'package:flutter/material.dart';
 /// A 560px body needs a ~660px window, and nothing was stopping a narrower one.
 ///
 /// The clamp keeps the chosen width whenever it fits and gives up exactly as
-/// much as it must otherwise. 96px is the room `AlertDialog` wants for its own
-/// margins on both sides.
+/// much as it must otherwise. The room kept back is the theme's dialog inset on
+/// both sides ([kDialogInset], 16px each since phones got wider dialogs) plus
+/// 16px; it was a fixed 96 when the inset was Material's 40.
 class DialogBody extends StatelessWidget {
   const DialogBody({super.key, required this.width, required this.child});
 
@@ -22,7 +25,9 @@ class DialogBody extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final available = MediaQuery.sizeOf(context).width - 96;
+    // The theme's inset on both sides, plus the 16 this always kept in hand.
+    final available =
+        MediaQuery.sizeOf(context).width - kDialogInset.horizontal - 16;
     return SizedBox(
       // `MediaQuery` is right here and wrong in ResponsiveRow: a dialog floats
       // above the layout and is bounded by the window itself, not by whatever

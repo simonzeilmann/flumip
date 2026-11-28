@@ -43,6 +43,17 @@ class AuthorizationService {
     }
   }
 
+  /// Whether this is a public instance. Same refusal to throw as [isEnforcing];
+  /// an unavailable runtime means "not public", which is the internal default.
+  bool get isPublic {
+    if (!sl.isRegistered<AuthRuntime>()) return false;
+    try {
+      return sl<AuthRuntime>().config.publicMode;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Resolves who is making this request.
   ///
   /// [Principal.anonymous] when nothing is signed in, which is every request
@@ -73,6 +84,7 @@ class AuthorizationService {
         // request. The cost is that changing somebody's groups in the provider
         // takes effect at their next sign-in — the same rule `isAdmin` follows.
         departments: authSession?.departments ?? const [],
+        isGuest: authSession?.isGuest ?? false,
       );
     } catch (e, stackTrace) {
       session.log(
@@ -125,6 +137,8 @@ class AuthorizationService {
       principal: who,
       owner: project.owner,
       department: project.department,
+      publicMode: isPublic,
+      granted: (await grantedProjectIds(session, who)).contains(project.id),
     )) {
       return;
     }
@@ -155,6 +169,34 @@ class AuthorizationService {
     );
     if (project == null) return;
     await requireAccessTo(session, project);
+  }
+
+  /// Refuses unless the caller may touch **every** project that points at
+  /// [optionsId].
+  ///
+  /// Stricter than [requireOptionsAccess], which asks about the first project
+  /// it finds. That is the same answer while options and projects are one to
+  /// one — which `ProjectService.createProject` now makes sure of — but it was
+  /// not always made sure of: `createProject` used to accept any options id, so
+  /// a project of one's own could be pointed at somebody else's options, and the
+  /// first-row check then answered for the wrong project. Reading, changing or
+  /// deleting options goes through here so a row left over from that time
+  /// cannot be used as a key to its other owner's configuration.
+  ///
+  /// Unreferenced options pass, for the reason given on [requireOptionsAccess].
+  Future<void> requireOptionsAccessForAll(
+    Session session,
+    int optionsId,
+  ) async {
+    if (!isEnforcing) return;
+
+    final projects = await Project.db.find(
+      session,
+      where: (t) => t.options.equals(optionsId),
+    );
+    for (final project in projects) {
+      await requireAccessTo(session, project);
+    }
   }
 
   /// Every project the caller is allowed to see.
@@ -191,6 +233,8 @@ class AuthorizationService {
     if (!enforcing) return all;
 
     final who = await principal(session);
+    final public = isPublic;
+    final granted = await grantedProjectIds(session, who);
     return all
         .where(
           (p) => projectIsAccessible(
@@ -198,9 +242,25 @@ class AuthorizationService {
             principal: who,
             owner: p.owner,
             department: p.department,
+            publicMode: public,
+            granted: granted.contains(p.id),
           ),
         )
         .toList();
+  }
+
+  /// The projects [who] holds a share-link grant for.
+  ///
+  /// One query for the whole list, so [visibleProjects] stays a Dart-side filter
+  /// over rows it already has. Empty for anybody with no identity.
+  Future<Set<int>> grantedProjectIds(Session session, Principal who) async {
+    final userId = who.userId;
+    if (userId == null) return const {};
+    final grants = await ProjectGrant.db.find(
+      session,
+      where: (t) => t.userId.equals(userId),
+    );
+    return grants.map((g) => g.projectId).toSet();
   }
 
   /// Refuses if the caller may not see [snp].
@@ -265,6 +325,49 @@ class AuthorizationService {
           ),
         )
         .toList();
+  }
+
+  /// [snp] as the caller may read it, or [ProjectAccessDeniedException].
+  ///
+  /// For `GenomeEndpoint.getSnp`, which used to return any row to anybody —
+  /// a private SNP set's name, its owner and the server paths it lives under.
+  ///
+  /// Two ways in:
+  ///
+  /// - the SNP is visible to the caller ([visibleSnps], the rule
+  ///   [requireSnpAccess] applies): the row as it is;
+  /// - it is not, but a project the caller may open uses it — somebody's
+  ///   private set on a project they share by department or share link. The
+  ///   project tile names the SNP set it runs with, and refusing would make
+  ///   the whole tile fail to load, so the caller gets the row **without**
+  ///   anything that says where it lives or came from. Using an SNP through a
+  ///   project is not the same as being shown it.
+  ///
+  /// Neither check logs a refusal on its own, because the first failing is
+  /// the ordinary way into the second.
+  Future<Snp> readableSnp(Session session, Snp snp) async {
+    if ((await visibleSnps(session, [snp])).isNotEmpty) return snp;
+
+    final snpId = snp.id;
+    if (snpId != null &&
+        (await visibleProjects(
+          session,
+          matching: (t) => t.snp.equals(snpId),
+        )).isNotEmpty) {
+      return snp.copyWith(
+        vcfPath: '',
+        tbiPath: '',
+        folder: '',
+        sourceVcfUrl: null,
+        sourceTbiUrl: null,
+      );
+    }
+
+    session.log(
+      'Refused access to SNP ${snp.id} for ${await principal(session)}',
+      level: LogLevel.warning,
+    );
+    throw ProjectAccessDeniedException();
   }
 
   /// The subset of [all] the caller should be *offered*.
@@ -339,6 +442,47 @@ class AuthorizationService {
     throw ProjectAccessDeniedException(
       message: 'This action is restricted to administrators.',
     );
+  }
+
+  /// Refuses a guest on a public instance.
+  ///
+  /// For the things a guest may not do at all — adding SNP sets, chiefly, which
+  /// can be gigabytes each and are the cheapest way to fill a public server's
+  /// disk. Everybody else passes, including every caller on an install that is
+  /// not enforcing.
+  Future<void> refuseGuest(Session session, {required String message}) async {
+    if (!isEnforcing) return;
+    final who = await principal(session);
+    if (!who.isGuest) return;
+
+    session.log('Refused a guest: $message', level: LogLevel.warning);
+    throw ProjectAccessDeniedException(message: message);
+  }
+
+  /// Refuses everybody but an administrator, on an install that has any.
+  ///
+  /// For changes to the server's shared library that a signed-in user should
+  /// not be able to make for everyone else: removing a genome's index, switching
+  /// a genome off. A guest is refused too, being no administrator.
+  ///
+  /// ⚠️ **Not [requireAdmin], and the difference is the point.** That one
+  /// refuses while sign-in is off; this one passes, following the fail-open
+  /// ordering the rest of this class keeps. An install without sign-in has no
+  /// users to tell apart, everybody on it can already delete every project, and
+  /// refusing here would leave it with a genome nobody can switch back on.
+  Future<void> refuseNonAdmin(
+    Session session, {
+    required String message,
+  }) async {
+    if (!isEnforcing) return;
+    final who = await principal(session);
+    if (who.isAdmin) return;
+
+    session.log(
+      'Refused a non-administrator ($who): $message',
+      level: LogLevel.warning,
+    );
+    throw ProjectAccessDeniedException(message: message);
   }
 
   /// The `flumip_user` id to stamp on a project being created, or null.

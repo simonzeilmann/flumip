@@ -19,8 +19,8 @@ import 'package:flumip_server/src/generated/snp.dart' as _icqkl7md;
 import 'package:serverpod/serverpod.dart' as _is;
 import '../future_calls/check_index_progress_future_call.dart' as _i1ifq570;
 import '../future_calls/check_mipgen_progress_future_call.dart' as _iz0v9yds;
-import '../future_calls/demo_mode_cleanup_future_call.dart' as _isksirs8;
 import '../future_calls/import_snp_future_call.dart' as _i2a7c13a;
+import '../future_calls/project_cleanup_future_call.dart' as _izxaoyef;
 
 /// Invokes a future call.
 typedef _InvokeFutureCall =
@@ -63,8 +63,8 @@ class FutureCalls extends _is.FutureCallDispatch<_FutureCallRef> {
     var registeredFutureCalls = <String, _is.InvokableFutureCall>{
       'CheckIndexProgressRunFutureCall': CheckIndexProgressRunFutureCall(),
       'CheckMipgenProgressRunFutureCall': CheckMipgenProgressRunFutureCall(),
-      'DemoModeCleanupRunFutureCall': DemoModeCleanupRunFutureCall(),
       'ImportSnpRunFutureCall': ImportSnpRunFutureCall(),
+      'ProjectCleanupRunFutureCall': ProjectCleanupRunFutureCall(),
     };
     _futureCallManager = futureCallManager;
     _serverId = serverId;
@@ -176,11 +176,11 @@ class _FutureCallRef {
     _invokeFutureCall,
   );
 
-  late final demoModeCleanup = _DemoModeCleanupFutureCallDispatcher(
+  late final importSnp = _ImportSnpFutureCallDispatcher(_invokeFutureCall);
+
+  late final projectCleanup = _ProjectCleanupFutureCallDispatcher(
     _invokeFutureCall,
   );
-
-  late final importSnp = _ImportSnpFutureCallDispatcher(_invokeFutureCall);
 }
 
 class _CheckIndexProgressFutureCallDispatcher {
@@ -203,16 +203,6 @@ class _CheckMipgenProgressFutureCallDispatcher {
   }
 }
 
-class _DemoModeCleanupFutureCallDispatcher {
-  _DemoModeCleanupFutureCallDispatcher(this._invokeFutureCall);
-
-  final _InvokeFutureCall _invokeFutureCall;
-
-  Future<void> run(_idblq1ye.Project object) {
-    return _invokeFutureCall('DemoModeCleanupRunFutureCall', object);
-  }
-}
-
 class _ImportSnpFutureCallDispatcher {
   _ImportSnpFutureCallDispatcher(this._invokeFutureCall);
 
@@ -220,6 +210,16 @@ class _ImportSnpFutureCallDispatcher {
 
   Future<void> run(_icqkl7md.Snp object) {
     return _invokeFutureCall('ImportSnpRunFutureCall', object);
+  }
+}
+
+class _ProjectCleanupFutureCallDispatcher {
+  _ProjectCleanupFutureCallDispatcher(this._invokeFutureCall);
+
+  final _InvokeFutureCall _invokeFutureCall;
+
+  Future<void> run(_idblq1ye.Project object) {
+    return _invokeFutureCall('ProjectCleanupRunFutureCall', object);
   }
 }
 
@@ -245,21 +245,21 @@ class CheckMipgenProgressRunFutureCall extends _is.FutureCall<_idblq1ye.Project>
   }
 }
 
-class DemoModeCleanupRunFutureCall extends _is.FutureCall<_idblq1ye.Project>
+class ImportSnpRunFutureCall extends _is.FutureCall<_icqkl7md.Snp>
+    implements _is.InvokableFutureCall<_icqkl7md.Snp> {
+  @override
+  _ida.Future<void> invoke(_is.Session session, _icqkl7md.Snp? object) async {
+    await _i2a7c13a.ImportSnpFutureCall().run(session, object!);
+  }
+}
+
+class ProjectCleanupRunFutureCall extends _is.FutureCall<_idblq1ye.Project>
     implements _is.InvokableFutureCall<_idblq1ye.Project> {
   @override
   _ida.Future<void> invoke(
     _is.Session session,
     _idblq1ye.Project? object,
   ) async {
-    await _isksirs8.DemoModeCleanupFutureCall().run(session, object!);
-  }
-}
-
-class ImportSnpRunFutureCall extends _is.FutureCall<_icqkl7md.Snp>
-    implements _is.InvokableFutureCall<_icqkl7md.Snp> {
-  @override
-  _ida.Future<void> invoke(_is.Session session, _icqkl7md.Snp? object) async {
-    await _i2a7c13a.ImportSnpFutureCall().run(session, object!);
+    await _izxaoyef.ProjectCleanupFutureCall().run(session, object!);
   }
 }

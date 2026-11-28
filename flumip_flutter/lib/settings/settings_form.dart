@@ -1,5 +1,5 @@
 import 'package:flumip_client/flumip_client.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Every editable value on the settings tab, in one place.
 ///
@@ -64,7 +64,20 @@ class SettingsForm {
   /// hash and has nothing to load here.
   final newPassword = TextEditingController();
 
-  final demoRetentionHours = TextEditingController();
+  /// How long a visitor's project is kept on a public instance, in hours.
+  final projectRetentionHours = TextEditingController();
+
+  final maxProjectLifetimeDays = TextEditingController();
+  final guestMaxProjects = TextEditingController();
+  final guestSnpMaxMegabytes = TextEditingController();
+  final guestMaxSnps = TextEditingController();
+  final guestSnpRetentionDays = TextEditingController();
+  final termsVersion = TextEditingController();
+  final publicNoticeText = TextEditingController();
+  final imprintUrl = TextEditingController();
+  final privacyUrl = TextEditingController();
+  final maxConcurrentRuns = TextEditingController();
+  final maxBwaThreads = TextEditingController();
 
   final oidcIssuer = TextEditingController();
   final oidcClientId = TextEditingController();
@@ -83,7 +96,7 @@ class SettingsForm {
   bool mailActive = false;
   bool startTLS = false;
   bool loginRequired = false;
-  bool demoMode = false;
+  bool publicMode = false;
 
   /// Fills the form from what the server holds.
   void load(Settings settings) {
@@ -100,7 +113,18 @@ class SettingsForm {
     smtpPort.text = '${settings.smtpPort}';
     smtpUser.text = settings.smtpUser;
     smtpFrom.text = settings.smtpFrom;
-    demoRetentionHours.text = '${settings.demoModeRetentionHours}';
+    projectRetentionHours.text = '${settings.projectRetentionHours}';
+    maxProjectLifetimeDays.text = '${settings.maxProjectLifetimeDays}';
+    guestMaxProjects.text = '${settings.guestMaxProjects}';
+    guestSnpMaxMegabytes.text = '${settings.guestSnpMaxMegabytes}';
+    guestMaxSnps.text = '${settings.guestMaxSnps}';
+    guestSnpRetentionDays.text = '${settings.guestSnpRetentionDays}';
+    termsVersion.text = '${settings.termsVersion}';
+    publicNoticeText.text = settings.publicNoticeText;
+    imprintUrl.text = settings.imprintUrl;
+    privacyUrl.text = settings.privacyUrl;
+    maxConcurrentRuns.text = '${settings.maxConcurrentRuns}';
+    maxBwaThreads.text = '${settings.maxBwaThreads}';
     oidcIssuer.text = settings.oidcIssuer;
     oidcClientId.text = settings.oidcClientId;
     oidcScopes.text = settings.oidcScopes;
@@ -112,8 +136,12 @@ class SettingsForm {
 
     mailActive = settings.mailActive;
     startTLS = settings.startTLS;
-    loginRequired = settings.loginRequired;
-    demoMode = settings.demoMode;
+    // On while public mode is, whatever was stored: the server refuses a
+    // public instance with it off (`SettingsEndpoint.updateSettings`). A row
+    // from before that rule may still have it off, and this is what lets the
+    // next save put it right instead of being refused.
+    loginRequired = settings.loginRequired || settings.publicMode;
+    publicMode = settings.publicMode;
 
     // ⚠️ Cleared, never populated. The server does not send any of these three
     // back, so leaving a stale value here would offer to re-send something this
@@ -146,10 +174,23 @@ class SettingsForm {
     smtpFrom: smtpFrom.text,
     startTLS: startTLS,
     loginRequired: loginRequired,
-    demoMode: demoMode,
     // The server clamps this to 1..8760, so a nonsense entry becomes the nearest
     // sane value rather than being rejected.
-    demoModeRetentionHours: int.tryParse(demoRetentionHours.text) ?? 168,
+    projectRetentionHours: int.tryParse(projectRetentionHours.text) ?? 48,
+    publicMode: publicMode,
+    // Clamped on the server like the retention above.
+    maxProjectLifetimeDays: int.tryParse(maxProjectLifetimeDays.text) ?? 14,
+    guestMaxProjects: int.tryParse(guestMaxProjects.text) ?? 10,
+    guestSnpMaxMegabytes: int.tryParse(guestSnpMaxMegabytes.text) ?? 10,
+    guestMaxSnps: int.tryParse(guestMaxSnps.text) ?? 3,
+    // Clamped on the server to 1..365.
+    guestSnpRetentionDays: int.tryParse(guestSnpRetentionDays.text) ?? 7,
+    termsVersion: int.tryParse(termsVersion.text) ?? 1,
+    publicNoticeText: publicNoticeText.text.trim(),
+    imprintUrl: imprintUrl.text.trim(),
+    privacyUrl: privacyUrl.text.trim(),
+    maxConcurrentRuns: int.tryParse(maxConcurrentRuns.text) ?? 0,
+    maxBwaThreads: int.tryParse(maxBwaThreads.text) ?? 0,
     // ⚠️ Trimmed, and only these. A trailing space on an issuer URL breaks
     // discovery with an error that names the wrong cause; a trailing space on a
     // filesystem path is at least visible in the field beside it.
@@ -182,7 +223,18 @@ class SettingsForm {
       smtpPassword,
       testMail,
       newPassword,
-      demoRetentionHours,
+      projectRetentionHours,
+      maxProjectLifetimeDays,
+      guestMaxProjects,
+      guestSnpMaxMegabytes,
+      guestMaxSnps,
+      guestSnpRetentionDays,
+      termsVersion,
+      publicNoticeText,
+      imprintUrl,
+      privacyUrl,
+      maxConcurrentRuns,
+      maxBwaThreads,
       oidcIssuer,
       oidcClientId,
       oidcClientSecret,

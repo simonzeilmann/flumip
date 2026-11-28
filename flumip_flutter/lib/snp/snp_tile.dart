@@ -1,10 +1,11 @@
 import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/format.dart';
+import 'package:flumip_flutter/project/expiry.dart';
 import 'package:flumip_flutter/snp/snp_status.dart';
 import 'package:flumip_flutter/snp/snp_upload_controller.dart';
 import 'package:flumip_flutter/ui/status_pill.dart';
 import 'package:flumip_flutter/ui/theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:intl/intl.dart';
 
 /// One action from an SNP's overflow menu.
@@ -53,54 +54,48 @@ class SnpTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 1,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    snp.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                if (_mayEdit || isAdmin) _menu(context),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 4, children: _chips(context)),
-            if (snp.description.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  snp.description,
-                  style: TextStyle(color: context.colours.onSurfaceVariant),
-                ),
-              ),
+    // A row, not a card: the list already sits in an outlined card, and a
+    // raised grey card inside that was a third surface no other tab uses. The
+    // list draws the dividers between rows.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(snp.name, style: context.text.titleSmall)),
+              if (_mayEdit || isAdmin) _menu(context),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 4, children: _chips(context)),
+          if (snp.description.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '${formatBytes(snp.size)} · '
-                'added ${DateFormat('dd.MM.yyyy').format(snp.created)}',
-                style: TextStyle(
-                  color: context.colours.onSurfaceVariant,
-                  fontSize: 12,
-                ),
+                snp.description,
+                style: TextStyle(color: context.colours.onSurfaceVariant),
               ),
             ),
-            if (upload != null)
-              _uploadProgress(context, upload!)
-            else if (!isTerminal(snp.status))
-              _progress(context),
-            if (upload == null && snp.status == SnpImportStatus.failed)
-              _failure(context),
-          ],
-        ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '${formatBytes(snp.size)} · '
+              'added ${DateFormat('dd.MM.yyyy').format(snp.created)}',
+              style: TextStyle(
+                color: context.colours.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          if (upload != null)
+            _uploadProgress(context, upload!)
+          else if (!isTerminal(snp.status))
+            _progress(context),
+          if (upload == null && snp.status == SnpImportStatus.failed)
+            _failure(context),
+        ],
       ),
     );
   }
@@ -129,6 +124,15 @@ class SnpTile extends StatelessWidget {
             tooltip: 'Added by another user and shared with everyone',
           ),
       ],
+      // A guest's set on a public instance, which goes on this date.
+      if (snp.expires case final expires?)
+        StatusPill(
+          label:
+              'Until ${DateFormat('dd.MM.yyyy').format(lastDayKept(expires))}',
+          icon: Icons.auto_delete_outlined,
+          colour: colours.outline,
+          tooltip: 'Deleted automatically when this day ends',
+        ),
       // ⚠️ On every SNP set, global ones included. The first version hid this
       // on globals, on the theory that they are ready by construction and a
       // "Ready" badge on each is noise — but that stopped being true the moment
@@ -262,7 +266,8 @@ class SnpTile extends StatelessWidget {
         // say what is actually left to do, which is delete it.
         if (_mayEdit && _hasData)
           const PopupMenuItem(value: SnpAction.rename, child: Text('Rename…')),
-        if (_mayEdit && _hasData)
+        // Not a guest's set, which cannot be shared (`snp.expires` marks it).
+        if (_mayEdit && _hasData && snp.expires == null)
           PopupMenuItem(
             value: snp.private ? SnpAction.share : SnpAction.unshare,
             child: Text(snp.private ? 'Share with everyone' : 'Make private'),

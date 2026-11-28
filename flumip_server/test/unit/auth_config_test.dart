@@ -57,6 +57,55 @@ void main() {
     clientSecret: 's3cret',
   );
 
+  group('public mode', () {
+    test('enforces with no identity provider at all', () {
+      // Guests never depend on the provider, so nothing about it may open the
+      // gate — failing open here would show every visitor every project.
+      final config = AuthConfig.resolve(
+        settings: Settings(publicMode: true),
+        env: const {},
+      );
+      expect(config.publicMode, isTrue);
+      expect(config.loginRequired, isFalse);
+      expect(config.isEnforcing(hasDiscovery: false), isTrue);
+    });
+
+    test(
+      'wants sign-in without requiring it, so administrators can get in',
+      () {
+        final config = AuthConfig.resolve(
+          settings: Settings(publicMode: true),
+          env: const {},
+        );
+        expect(config.wantsSignIn, isTrue);
+      },
+    );
+
+    test('FLUMIP_PUBLIC_MODE overrides in both directions', () {
+      final on = AuthConfig.resolve(
+        settings: Settings(),
+        env: const {AuthEnv.publicMode: 'true'},
+      );
+      expect(on.publicMode, isTrue);
+      expect(on.envOverrides, contains(AuthEnv.publicMode));
+
+      // The way back for an administrator who switched public mode on and can
+      // no longer sign in.
+      final off = AuthConfig.resolve(
+        settings: Settings(publicMode: true),
+        env: const {AuthEnv.publicMode: 'false'},
+      );
+      expect(off.publicMode, isFalse);
+      expect(off.isEnforcing(hasDiscovery: false), isFalse);
+    });
+
+    test('is off by default', () {
+      final config = AuthConfig.resolve(settings: Settings(), env: const {});
+      expect(config.publicMode, isFalse);
+      expect(config.wantsSignIn, isFalse);
+    });
+  });
+
   group('defaults', () {
     test('no settings and no environment means authentication is off', () {
       final config = AuthConfig.resolve(env: const {});
@@ -473,6 +522,97 @@ void main() {
       );
       expect(config.scopes, 'openid email');
       expect(config.buttonLabel, 'Uni login');
+    });
+  });
+
+  group('grantsAdmin', () {
+    AuthConfig admins(Map<String, String> env) => AuthConfig.resolve(
+      settings: storedSettings(adminEmails: 'boss@uni.example'),
+      env: env,
+    );
+
+    test('needs the address on the list and verified', () {
+      final config = admins(const {});
+      expect(
+        config.grantsAdmin('boss@uni.example', emailVerified: true),
+        isTrue,
+      );
+      expect(
+        config.grantsAdmin('staff@uni.example', emailVerified: true),
+        isFalse,
+      );
+      expect(
+        config.grantsAdmin('boss@uni.example', emailVerified: false),
+        isFalse,
+      );
+    });
+
+    test('⚠️ absent counts as unverified', () {
+      // Unlike the sign-in gate, where absent is let through: being refused the
+      // admin scope still leaves an ordinary sign-in.
+      expect(
+        admins(const {}).grantsAdmin('boss@uni.example', emailVerified: null),
+        isFalse,
+      );
+    });
+
+    test('the environment can opt out, and nothing else can', () {
+      final config = admins(const {AuthEnv.adminRequireVerifiedEmail: 'false'});
+      expect(config.adminRequiresVerifiedEmail, isFalse);
+      expect(config.envOverrides, contains(AuthEnv.adminRequireVerifiedEmail));
+      expect(
+        config.grantsAdmin('boss@uni.example', emailVerified: null),
+        isTrue,
+      );
+      // Still only the listed addresses.
+      expect(
+        config.grantsAdmin('staff@uni.example', emailVerified: null),
+        isFalse,
+      );
+      // A value that is not a boolean keeps the safe default.
+      expect(
+        admins(const {
+          AuthEnv.adminRequireVerifiedEmail: 'maybe',
+        }).adminRequiresVerifiedEmail,
+        isTrue,
+      );
+    });
+  });
+
+  group('missingForAdminSignIn', () {
+    test('names everything a fresh install lacks', () {
+      final config = AuthConfig.resolve(settings: storedSettings(), env: {});
+      expect(config.missingForAdminSignIn, [
+        'the issuer URL',
+        'the client ID',
+        'the client secret',
+        'an administrator address',
+      ]);
+    });
+
+    test('a working provider is not enough without an administrator', () {
+      final config = AuthConfig.resolve(
+        settings: storedSettings(
+          issuer: 'https://idp.example',
+          clientId: 'flumip',
+          clientSecret: 's3cret',
+        ),
+        env: {},
+      );
+      expect(config.missingForAdminSignIn, ['an administrator address']);
+    });
+
+    test('the environment can supply what Settings leaves empty', () {
+      final config = AuthConfig.resolve(
+        settings: storedSettings(),
+        env: {
+          AuthEnv.issuer: 'https://idp.example',
+          AuthEnv.clientId: 'flumip',
+          AuthEnv.adminEmails: 'boss@uni.example',
+        },
+        clientSecret: 'from-passwords-yaml',
+      );
+      expect(config.missingForAdminSignIn, isEmpty);
     });
   });
 }

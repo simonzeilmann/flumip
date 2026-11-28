@@ -2,7 +2,7 @@ import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/snp/snp_section.dart';
 import 'package:flumip_flutter/snp/snp_tile.dart';
 import 'package:flumip_flutter/ui/theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'snp_section_controller_test.dart' show Harness, snpFixture;
@@ -96,6 +96,42 @@ void main() {
     expect(find.textContaining('Could not load SNP sets'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
     h.dispose();
+  });
+
+  group('shared and private sets are listed apart', () {
+    testWidgets('shared first, each group under its own heading', (
+      tester,
+    ) async {
+      final h = Harness(
+        snps: [
+          snpFixture(id: 1, name: 'mine', private: true),
+          snpFixture(id: 2, name: 'common', private: false),
+          snpFixture(id: 3, name: 'reference', custom: false, private: false),
+        ],
+      );
+      await pumpSection(tester, h);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Shared (2)'), findsOneWidget);
+      expect(find.text('Private (1)'), findsOneWidget);
+
+      double top(String text) => tester.getTopLeft(find.text(text)).dy;
+      expect(top('Shared (2)'), lessThan(top('common')));
+      expect(top('common'), lessThan(top('Private (1)')));
+      expect(top('reference'), lessThan(top('Private (1)')));
+      expect(top('Private (1)'), lessThan(top('mine')));
+      h.dispose();
+    });
+
+    testWidgets('an empty group has no heading', (tester) async {
+      final h = Harness(snps: [snpFixture(private: false)]);
+      await pumpSection(tester, h);
+      await tester.pumpAndSettle();
+
+      expect(find.byType(SnpGroupHeading), findsOneWidget);
+      expect(find.textContaining('Private'), findsNothing);
+      h.dispose();
+    });
   });
 
   testWidgets('a row action reaches the controller', (tester) async {

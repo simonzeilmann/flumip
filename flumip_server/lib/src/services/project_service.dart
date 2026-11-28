@@ -1,8 +1,13 @@
 import 'dart:io';
 import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/generated/future_calls.dart';
+import 'package:flumip_server/src/auth/auth_tokens.dart';
+import 'package:flumip_server/src/auth/project_access.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
+import 'package:flumip_server/src/services/auth_service.dart';
 import 'package:flumip_server/src/services/authorization_service.dart';
+import 'package:flumip_server/src/services/mipgen_service.dart';
+import 'package:flumip_server/src/services/options_service.dart';
 import 'package:flumip_server/src/services/process_service.dart';
 import 'package:flumip_server/src/services/settings_service.dart';
 import 'package:serverpod/protocol.dart';
@@ -17,6 +22,66 @@ import 'package:uuid/uuid.dart';
 /// widening it is one edit. Widening it is a behaviour change nobody has asked
 /// for yet; see HANDOFF.md.
 final geneSymbol = RegExp(r'^[A-Za-z0-9]+$');
+
+/// The longest name a project can be given.
+const projectNameMaxLength = 100;
+
+/// C0 and C1 control characters, line breaks and tabs among them.
+final _controlCharacter = RegExp(r'[\x00-\x1F\x7F-\x9F  ]');
+
+/// Whether projects on this server are deleted automatically at all: only on a
+/// public instance.
+///
+/// Whether a particular project goes is [projectExpires].
+bool get projectsExpire => authz.isPublic;
+
+/// Whether [project] is deleted automatically, leaving aside
+/// [Project.keptIndefinitely].
+///
+/// Only on a public instance, and there only guests' projects, of which
+/// [Project.expires] is the record: stamped when a guest creates the project,
+/// left null when a signed-in user does (see [newProjectExpires]). A guest's
+/// project keeps its date after the guest's identity is cleaned up and the
+/// owner goes, which is what still deletes it then.
+///
+/// ⚠️ Not a public instance means kept, whatever [Project.expires] says. The
+/// retired demo mode stamped a date on every project, and those stay in the
+/// column of an install that had it on; they mean nothing there.
+bool projectExpires(Project project) =>
+    authz.isPublic && project.expires != null;
+
+/// Whether a project [creator] makes now is given a deletion date.
+bool newProjectExpires(Principal creator) => authz.isPublic && creator.isGuest;
+
+/// The end of the day [moment] falls in: the first midnight, in the server's
+/// own time zone, at or after it.
+///
+/// Projects are deleted when their last day is over rather than at the minute
+/// they were created, so a project shows one date and keeps it all day. A
+/// moment that is already exactly midnight is its own end of day — which is what
+/// keeps [deletionDeadline] and `extendProject` from creeping a day further on
+/// every pass.
+DateTime endOfDay(DateTime moment) {
+  final local = moment.toLocal();
+  final midnight = DateTime(local.year, local.month, local.day);
+  if (local.isAtSameMomentAs(midnight)) return midnight.toUtc();
+  return DateTime(local.year, local.month, local.day + 1).toUtc();
+}
+
+/// When [project] is due to be deleted, assuming [projectExpires]: always a
+/// midnight, the end of the project's last day.
+///
+/// [Project.expires], but never earlier than the end of the day
+/// [Project.created] plus the current retention window falls in. That floor is
+/// what makes **raising** the window spare projects that are already scheduled,
+/// while lowering it cannot pull a deletion forward.
+DateTime deletionDeadline(Project project, Settings settings) {
+  final floor = endOfDay(
+    project.created.toUtc().add(projectRetention(settings)),
+  );
+  final expires = project.expires?.toUtc();
+  return expires != null && expires.isAfter(floor) ? expires : floor;
+}
 
 /// A service class for handling project-related operations.
 class ProjectService {
@@ -48,21 +113,19 @@ class ProjectService {
   /// \param options The [ProjectOptions] for the project.
   /// \param desc An optional description for the project.
   /// \returns The created [Project] object.
-  /// \throws [ArgumentException] if the project name is empty.
+  /// \throws [ArgumentException] if the project name is empty, longer than
+  /// [projectNameMaxLength], or contains control characters.
   Future<Project> createProject(
     Session session,
     String projectName,
     ProjectOptions options, [
     String? desc,
   ]) async {
+    _requireValidName(session, projectName);
     session.log(
       "Creating project with name: $projectName",
       level: LogLevel.info,
     );
-    if (projectName == '') {
-      session.log("Project name cannot be empty", level: LogLevel.error);
-      throw ArgumentException(message: 'A project needs a name.');
-    }
     // Before the directory below: options that were never saved have no id, and
     // `options.id!` used to throw a bare null check *after* the folder existed,
     // so the caller got a 500 and an empty folder was left behind. The app
@@ -73,7 +136,164 @@ class ProjectService {
         message: 'Save the project options before creating the project.',
       );
     }
+    // ⚠️ Options and projects are one to one, and this is what keeps them so.
+    // Only the id of [options] is used, and it used to be taken on trust: a
+    // project could be created pointing at the options of somebody else's
+    // project. The new project then counted as "the project owning those
+    // options" for the access check, which made the victim's configuration
+    // readable and writable — and deleting the new project deleted the
+    // victim's options with it. Fresh, unused options are the only kind a
+    // project can be created with; the app always inserts them just before.
+    if (await ProjectOptions.db.findById(session, options.id!) == null ||
+        await Project.db.count(
+              session,
+              where: (t) => t.options.equals(options.id!),
+            ) >
+            0) {
+      session.log(
+        "Refusing to create a project with options ${options.id}: they are "
+        "missing or already used by another project",
+        level: LogLevel.warning,
+      );
+      throw ArgumentException(
+        message:
+            'These project options are already in use. Save new options '
+            'before creating the project.',
+      );
+    }
 
+    final (settings, who) = await _admitCreator(session);
+    return _insertProject(
+      session,
+      settings,
+      who,
+      name: projectName,
+      description: desc,
+      optionsId: options.id!,
+    );
+  }
+
+  /// Creates a project with its genome, SNP set and genes already chosen.
+  ///
+  /// What the create-project form calls. [createProject] makes a bare project
+  /// and leaves the rest to one call each; this takes all of it at once, so the
+  /// form's "Save" either makes the whole project or makes nothing.
+  ///
+  /// ⚠️ **Every refusal comes before the first write.** The name, the options,
+  /// the genome, the SNP set, the genes and the guest quota are all checked
+  /// first, with the same rules — the same code — as the calls that set them
+  /// one at a time. Only then are the options inserted, and they are removed
+  /// again if the project cannot be made after all, so a failure never leaves
+  /// options that belong to nothing.
+  ///
+  /// \param session The current session.
+  /// \param draft What the form collected.
+  /// \returns The created [Project] object.
+  /// \throws [ArgumentException] if the name, an option, a gene or the SNP set
+  /// is refused, or the caller is a guest with no room for another project.
+  /// \throws [FlumipFileNotFoundException] if the genome or the SNP set is gone.
+  Future<Project> createConfiguredProject(
+    Session session,
+    ProjectDraftDto draft,
+  ) async {
+    _requireValidName(session, draft.name);
+    // Thrown away: this is only the check. The row is written further down by
+    // the options service, which reduces the options the same way.
+    OptionsService.clientSettable(draft.options);
+
+    final genomeId = draft.genome;
+    if (genomeId != null) await _requireGenome(session, genomeId);
+    final snpId = draft.snp;
+    if (snpId != null) await _requireUsableSnp(session, snpId, genomeId);
+    final genes = _normaliseGenes(session, draft.genes ?? const []);
+
+    final (settings, who) = await _admitCreator(session);
+
+    session.log(
+      "Creating configured project with name: ${draft.name}",
+      level: LogLevel.info,
+    );
+    final options = await OptionsService().insertProjectOptions(
+      session,
+      draft.options,
+    );
+    try {
+      return await _insertProject(
+        session,
+        settings,
+        who,
+        name: draft.name,
+        description: draft.description,
+        optionsId: options.id!,
+        genome: genomeId,
+        snp: snpId,
+        // Null rather than empty, which is what a project nobody has added a
+        // gene to looks like everywhere else.
+        genes: genes.isEmpty ? null : genes,
+        emailNotification: draft.emailNotification,
+      );
+    } catch (_) {
+      await ProjectOptions.db.deleteRow(session, options);
+      rethrow;
+    }
+  }
+
+  /// Refuses a project name that is empty, too long, or not a label.
+  void _requireValidName(Session session, String projectName) {
+    if (projectName == '') {
+      session.log("Project name cannot be empty", level: LogLevel.error);
+      throw ArgumentException(message: 'A project needs a name.');
+    }
+    // The name is a label: it is shown, mailed and logged, and never handed to
+    // mipgen as it is (see `mipgenPrefixOf`). So any printable text is fine,
+    // and these two rules are only about what a label cannot be — anybody can
+    // type this on a public instance.
+    if (projectName.length > projectNameMaxLength) {
+      session.log("Project name is too long", level: LogLevel.error);
+      throw ArgumentException(
+        message:
+            'A project name can be at most $projectNameMaxLength characters.',
+      );
+    }
+    if (_controlCharacter.hasMatch(projectName)) {
+      session.log(
+        "Project name contains control characters",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message: 'A project name cannot contain line breaks or tabs.',
+      );
+    }
+  }
+
+  /// Who is creating a project, and under which settings — or a refusal, for a
+  /// guest who has no room for another one.
+  ///
+  /// Called before anything is written, for the reason [_insertProject] gives
+  /// for its own ordering.
+  Future<(Settings, Principal)> _admitCreator(Session session) async {
+    final settings = await SettingsService().getSettings(session);
+    final who = await authz.principal(session);
+    await _requireGuestQuota(session, who, settings);
+    return (settings, who);
+  }
+
+  /// Makes the project's folder, its row and its cleanup call.
+  ///
+  /// The last step of both ways to create a project. Everything that can refuse
+  /// has already run by the time this is called.
+  Future<Project> _insertProject(
+    Session session,
+    Settings settings,
+    Principal who, {
+    required String name,
+    required String? description,
+    required int optionsId,
+    int? genome,
+    int? snp,
+    List<String>? genes,
+    bool emailNotification = false,
+  }) async {
     // ⚠️ The directory is made **before** the row is inserted, and the order is
     // the whole point. It used to run last, after the insert and after the
     // cleanup call was scheduled, so anything that went wrong in `create()`
@@ -88,16 +308,28 @@ class ProjectService {
     // PathNotFoundException when `projectDir` itself is absent — which is the
     // ordinary state of a fresh install that has not had a project yet.
     final folderName = Uuid().v7();
-    final settings = await SettingsService().getSettings(session);
     await Directory(
       "${settings.projectDir}/$folderName",
     ).create(recursive: true);
 
+    final now = DateTime.now().toUtc();
     var projectRow = Project(
-      name: projectName,
-      description: desc,
+      name: name,
+      created: now,
+      // What the tile shows as "Deleted on". The cleanup call scheduled below
+      // is what actually deletes it, and reads this when it fires. It is also
+      // what decides *whether* it goes: only a guest's project on a public
+      // instance gets one, and everybody else's is kept.
+      expires: newProjectExpires(who)
+          ? endOfDay(now.add(projectRetention(settings)))
+          : null,
+      description: description,
       folderName: folderName,
-      options: options.id!,
+      options: optionsId,
+      genome: genome,
+      snp: snp,
+      genes: genes,
+      emailNotification: emailNotification,
       // Null while single sign-on is off, which is what keeps every project on a
       // no-auth install unowned and therefore shared. Stamping is done here
       // rather than in the endpoint because it populates data; the *checks* live
@@ -109,20 +341,113 @@ class ProjectService {
       // the tile — guessing one of them and calling it the project's would be
       // an arbitrary decision presented as a fact, and it widens who can see
       // the project, so getting it wrong is not free.
-      department: (await authz.principal(session)).departments.singleOrNull,
+      department: who.departments.singleOrNull,
       trackToken: Uuid().v7(),
     );
     var project = await Project.db.insertRow(session, projectRow);
 
-    // Scheduled whether or not demo mode is on, because the flag is read again
-    // when the call fires — so switching demo mode on later still sweeps
-    // projects created before it.
-    await session.serverpod.futureCalls
-        .callWithDelay(demoRetention(settings), identifier: project.folderName)
-        .demoModeCleanup
-        .run(project);
+    // Only for a project that has a date. Every other one is kept, and stays
+    // kept if public mode is switched on later, so a call would only fire to
+    // find nothing to do. `setOwner` and `setKeptIndefinitely` schedule one
+    // when a project gains a date.
+    if (project.expires != null) {
+      await session.serverpod.futureCalls
+          .callWithDelay(
+            projectRetention(settings),
+            identifier: project.folderName,
+          )
+          .projectCleanup
+          .run(project);
+    }
     session.log("Project created with ID: ${project.id}", level: LogLevel.info);
     return project;
+  }
+
+  /// Refuses a genome that does not exist.
+  Future<void> _requireGenome(Session session, int genomeId) async {
+    if (await Genome.db.findById(session, genomeId) == null) {
+      session.log("Genome not found with ID: $genomeId", level: LogLevel.error);
+      throw FlumipFileNotFoundException(
+        message: 'This genome no longer exists.',
+      );
+    }
+  }
+
+  /// Refuses an SNP set that a project on [genomeId] cannot use.
+  ///
+  /// Three checks, each possible because an SNP knows which genome it belongs
+  /// to and whether its bytes have arrived:
+  ///
+  /// - **The builds must match.** VCF coordinates are build-specific, so an hg38
+  ///   file used against hs1 does not fail — it quietly designs the wrong MIPs.
+  /// - **The caller must be able to see it.** Without this, guessing an id would
+  ///   attach somebody else's private upload, and its contents could then be read
+  ///   back indirectly out of the design output.
+  /// - **It must be ready.** A failed or half-downloaded import has no usable VCF.
+  Future<void> _requireUsableSnp(
+    Session session,
+    int snpId,
+    int? genomeId,
+  ) async {
+    var snp = await Snp.db.findById(session, snpId);
+    if (snp == null) {
+      session.log("Snp not found with ID: $snpId", level: LogLevel.error);
+      throw FlumipFileNotFoundException(
+        message: 'This SNP set no longer exists.',
+      );
+    }
+    await authz.requireSnpAccess(session, snp);
+
+    if (snp.genome != null && snp.genome != genomeId) {
+      session.log(
+        "Refused SNP $snpId: it is for genome ${snp.genome}, the project "
+        "uses $genomeId",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message: 'This SNP set is for a different genome build.',
+      );
+    }
+
+    if (snp.status != SnpImportStatus.ready) {
+      session.log(
+        "Refused SNP $snpId: status is ${snp.status.name}",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(message: 'This SNP set is not ready to use yet.');
+    }
+  }
+
+  /// [genes] as a project stores them: trimmed, upper-cased, repeats dropped.
+  ///
+  /// \throws [ArgumentException] if any gene is empty or contains invalid
+  /// characters.
+  List<String> _normaliseGenes(Session session, List<String> genes) {
+    final normalised = <String>[];
+    for (var gene in genes) {
+      final typed = gene.trim();
+      if (typed.isEmpty) {
+        session.log("Supplied gene is empty", level: LogLevel.error);
+        throw ArgumentException(message: 'Enter a gene symbol.');
+      }
+      if (!geneSymbol.hasMatch(typed)) {
+        session.log(
+          "Gene name contains invalid characters",
+          level: LogLevel.error,
+        );
+        throw ArgumentException(
+          message:
+              'A gene symbol can only contain letters and numbers, so '
+              '"$typed" cannot be one.',
+        );
+      }
+      final upper = typed.toUpperCase();
+      // Quietly dropped rather than refused: a list is pasted in one go, and
+      // failing the whole write over a repeat would make the caller diff it
+      // by hand.
+      if (!normalised.contains(upper)) normalised.add(upper);
+    }
+    return normalised;
   }
 
   /// Deletes a project by its ID.
@@ -207,6 +532,9 @@ class ProjectService {
         );
       }
     }
+
+    // A running project frees a slot for the queue. Never throws.
+    if (project.active) await sl<MipgenService>().startNextQueued(session);
 
     session.log("Project deleted with ID: $id", level: LogLevel.info);
   }
@@ -337,30 +665,7 @@ class ProjectService {
       // replaces the whole list rather than appending, so without it a bulk
       // write could seed mixed case that the single-gene duplicate check would
       // then never catch.
-      final normalised = <String>[];
-      for (var gene in genes) {
-        final typed = gene.trim();
-        if (typed.isEmpty) {
-          session.log("Supplied gene is empty", level: LogLevel.error);
-          throw ArgumentException(message: 'Enter a gene symbol.');
-        }
-        if (!geneSymbol.hasMatch(typed)) {
-          session.log(
-            "Gene name contains invalid characters",
-            level: LogLevel.error,
-          );
-          throw ArgumentException(
-            message:
-                'A gene symbol can only contain letters and numbers, so '
-                '"$typed" cannot be one.',
-          );
-        }
-        final upper = typed.toUpperCase();
-        // Quietly dropped rather than refused: a list is pasted in one go, and
-        // failing the whole write over a repeat would make the caller diff it
-        // by hand.
-        if (!normalised.contains(upper)) normalised.add(upper);
-      }
+      final normalised = _normaliseGenes(session, genes);
       project.genes = normalised;
       await Project.db.updateRow(session, project);
       session.log(
@@ -368,6 +673,220 @@ class ProjectService {
         level: LogLevel.info,
       );
     }
+  }
+
+  /// Pushes a project's automatic deletion back by one retention window, up to
+  /// the end of the day `Settings.maxProjectLifetimeDays` after it was created.
+  ///
+  /// ⚠️ **One window from the current deadline, not from now.** It used to be
+  /// "now plus the window", which on a project created this week is the date it
+  /// already had — the button did nothing visible until most of the window had
+  /// passed. Each press now adds the window again, up to the cap.
+  ///
+  /// Returns the project unchanged once it is at that limit — the app disables
+  /// the button there, and a second click arriving late is not an error. The
+  /// cleanup call needs no rescheduling: when it fires at the old time it finds
+  /// the deadline has moved and puts itself back for the rest.
+  ///
+  /// The caller is responsible for the access check.
+  ///
+  /// \throws [ArgumentException] if this project is not deleted
+  ///   automatically — this is not a public instance, or the project belongs
+  ///   to a signed-in user.
+  Future<Project> extendProject(Session session, int id) async {
+    final project = await getProject(session, id);
+    final settings = await SettingsService().getSettings(session);
+    if (project.keptIndefinitely) return project;
+    if (!projectExpires(project)) {
+      throw ArgumentException(
+        message:
+            'This project is not deleted automatically, so there is nothing '
+            'to extend.',
+      );
+    }
+
+    final deadline = deletionDeadline(project, settings);
+    final cap = endOfDay(
+      project.created.toUtc().add(maxProjectLifetime(settings)),
+    );
+    var target = endOfDay(deadline.add(projectRetention(settings)));
+    if (target.isAfter(cap)) target = cap;
+    if (!target.isAfter(deadline)) return project;
+
+    project.expires = target;
+    final updated = await Project.db.updateRow(session, project);
+    session.log(
+      "Project $id will now be deleted on ${target.toIso8601String()}",
+      level: LogLevel.info,
+    );
+    return updated;
+  }
+
+  /// Exempts a project from automatic deletion, or puts it back under it.
+  ///
+  /// Turning it back on gives the project a **fresh** window from today rather
+  /// than its old deadline, which has usually passed by then and would delete
+  /// it on the spot. The cleanup call is replaced, not just left to run: a kept
+  /// project's call stops rescheduling itself when it fires, so there may be
+  /// none left to find the new deadline.
+  ///
+  /// A project with no deadline to restart — a signed-in user's, or any on an
+  /// instance that is not public — stays kept when the flag is cleared, and
+  /// gets no call; see [projectExpires].
+  ///
+  /// The caller is responsible for the check — administrators only.
+  Future<Project> setKeptIndefinitely(
+    Session session,
+    int id,
+    bool kept,
+  ) async {
+    final project = await getProject(session, id);
+    final settings = await SettingsService().getSettings(session);
+    project.keptIndefinitely = kept;
+    if (!kept && projectExpires(project)) {
+      project.expires = endOfDay(
+        DateTime.now().toUtc().add(projectRetention(settings)),
+      );
+    }
+    final updated = await Project.db.updateRow(session, project);
+
+    if (kept) {
+      final folderName = project.folderName;
+      if (folderName != null && folderName.isNotEmpty) {
+        await session.serverpod.futureCalls.cancel(folderName);
+      }
+    } else if (projectExpires(updated)) {
+      await _rescheduleCleanup(session, updated, settings);
+    }
+    session.log(
+      kept
+          ? "Project $id is now kept indefinitely"
+          : "Project $id is subject to automatic deletion again",
+      level: LogLevel.info,
+    );
+    return updated;
+  }
+
+  /// The token for this project's share link, `<site>/#/p/<token>`, minting one
+  /// on first request.
+  ///
+  /// Stored as it is, unlike the session cookie, because the owner has to be
+  /// able to copy the same link again tomorrow. What limits the damage of a
+  /// database leak is the same thing that limits a leaked link:
+  /// [resetShareToken].
+  ///
+  /// The caller is responsible for the access check.
+  Future<String> ensureShareToken(Session session, int id) async {
+    final project = await getProject(session, id);
+    final existing = project.shareToken;
+    if (existing != null && existing.isNotEmpty) return existing;
+    return _mintShareToken(session, project);
+  }
+
+  /// Withdraws the project's share link: mints a new token, so the old link
+  /// stops working, **and** removes every grant redeemed from it.
+  ///
+  /// Both halves are needed. A new token alone stops the link being used again,
+  /// but everybody who had already opened it would keep the project in their
+  /// list — which is exactly who a leaked link let in.
+  ///
+  /// The caller is responsible for the access check.
+  Future<String> resetShareToken(Session session, int id) async {
+    final project = await getProject(session, id);
+    await ProjectGrant.db.deleteWhere(
+      session,
+      where: (t) => t.projectId.equals(id),
+    );
+    return _mintShareToken(session, project);
+  }
+
+  Future<String> _mintShareToken(Session session, Project project) async {
+    final token = AuthTokens.newToken();
+    project.shareToken = token;
+    await Project.db.updateRow(session, project);
+    session.log(
+      "Minted a share link for project ID: ${project.id}",
+      level: LogLevel.info,
+    );
+    return token;
+  }
+
+  /// Opens the project a share link points at, and gives [userId] lasting
+  /// access to it.
+  ///
+  /// [userId] is null on an install with no identities, where every project is
+  /// everybody's already; the project is simply returned.
+  ///
+  /// An unknown token answers with the same not-found error as a deleted
+  /// project, so the endpoint cannot be used to tell a withdrawn link from one
+  /// that never existed.
+  Future<Project> redeemShareToken(
+    Session session,
+    String token,
+    int? userId,
+  ) async {
+    final project = token.isEmpty
+        ? null
+        : await Project.db.findFirstRow(
+            session,
+            where: (t) => t.shareToken.equals(token),
+          );
+    if (project == null) {
+      throw FlumipFileNotFoundException(
+        message:
+            'This link does not lead to a project any more. It may have been '
+            'withdrawn, or the project deleted.',
+      );
+    }
+
+    if (userId != null && project.owner != userId) {
+      final existing = await ProjectGrant.db.findFirstRow(
+        session,
+        where: (t) => t.projectId.equals(project.id!) & t.userId.equals(userId),
+      );
+      if (existing == null) {
+        await ProjectGrant.db.insertRow(
+          session,
+          ProjectGrant(projectId: project.id!, userId: userId),
+        );
+        session.log(
+          "User $userId opened project ${project.id} from its share link",
+          level: LogLevel.info,
+        );
+      }
+    }
+    return project;
+  }
+
+  /// Refuses a guest who already has as many projects as one visitor may.
+  ///
+  /// Guests only: administrators and people who signed in are not counted, and
+  /// a quota of zero or less means no limit. Counts what the guest owns, not
+  /// what they reached through a share link — those are somebody else's.
+  Future<void> _requireGuestQuota(
+    Session session,
+    Principal who,
+    Settings settings,
+  ) async {
+    final userId = who.userId;
+    final limit = settings.guestMaxProjects;
+    if (!who.isGuest || userId == null || limit <= 0) return;
+
+    final owned = await Project.db.count(
+      session,
+      where: (t) => t.owner.equals(userId),
+    );
+    if (owned < limit) return;
+
+    session.log(
+      "Refused a new project for guest $userId: $owned of $limit",
+      level: LogLevel.warning,
+    );
+    throw ArgumentException(
+      message:
+          'You already have $owned projects, the most this public server keeps '
+          'for one visitor. Delete one to make room for a new one.',
+    );
   }
 
   /// The token for this project's public `/ucsc_track/<token>` URL, minting one
@@ -445,28 +964,16 @@ class ProjectService {
         message: 'This project no longer exists.',
       );
     }
-    var genome = await Genome.db.findById(session, geneId);
-    if (genome == null) {
-      session.log("Gene not found with ID: $geneId", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This gene is not on this project.',
-      );
-    }
+    await _requireGenome(session, geneId);
     project.genome = geneId;
     await Project.db.updateRow(session, project);
   }
 
   /// Sets the SNP for a project, or clears it when [snpId] is null.
   ///
-  /// Three checks the first version did not make, each now possible because an
-  /// SNP knows which genome it belongs to and whether its bytes have arrived:
-  ///
-  /// - **The builds must match.** VCF coordinates are build-specific, so an hg38
-  ///   file used against hs1 does not fail — it quietly designs the wrong MIPs.
-  /// - **The caller must be able to see it.** Without this, guessing an id would
-  ///   attach somebody else's private upload, and its contents could then be read
-  ///   back indirectly out of the design output.
-  /// - **It must be ready.** A failed or half-downloaded import has no usable VCF.
+  /// The set has to be one this project can use: visible to the caller, for the
+  /// project's genome build, and ready. See [_requireUsableSnp], which
+  /// [createConfiguredProject] shares.
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
@@ -488,33 +995,7 @@ class ProjectService {
       return;
     }
 
-    var snp = await Snp.db.findById(session, snpId);
-    if (snp == null) {
-      session.log("Snp not found with ID: $snpId", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This SNP set no longer exists.',
-      );
-    }
-    await authz.requireSnpAccess(session, snp);
-
-    if (snp.genome != null && snp.genome != project.genome) {
-      session.log(
-        "Refused SNP $snpId for project $id: it is for genome ${snp.genome}, "
-        "the project uses ${project.genome}",
-        level: LogLevel.error,
-      );
-      throw ArgumentException(
-        message: 'This SNP set is for a different genome build.',
-      );
-    }
-
-    if (snp.status != SnpImportStatus.ready) {
-      session.log(
-        "Refused SNP $snpId for project $id: status is ${snp.status.name}",
-        level: LogLevel.error,
-      );
-      throw ArgumentException(message: 'This SNP set is not ready to use yet.');
-    }
+    await _requireUsableSnp(session, snpId, project.genome);
 
     project.snp = snpId;
     await Project.db.updateRow(session, project);
@@ -530,6 +1011,11 @@ class ProjectService {
   /// The user is looked up rather than trusted, so a bad id fails here with a
   /// readable message instead of as a foreign-key violation from the driver.
   ///
+  /// On a public instance the new owner also decides whether the project is
+  /// deleted (see [projectExpires]): handing it to a signed-in user keeps it,
+  /// handing it to a guest starts a fresh window if it had none. Handing it to
+  /// nobody leaves that as it was, since there is nobody to decide by.
+  ///
   /// No access check: reassignment is administrative and is gated at the
   /// endpoint, like every other rule in this codebase. Guarding here would also
   /// stop the unauthenticated future calls that legitimately write projects.
@@ -542,8 +1028,9 @@ class ProjectService {
       );
     }
 
+    FlumipUser? user;
     if (ownerId != null) {
-      final user = await FlumipUser.db.findById(session, ownerId);
+      user = await FlumipUser.db.findById(session, ownerId);
       if (user == null) {
         session.log("User not found with ID: $ownerId", level: LogLevel.error);
         throw FlumipFileNotFoundException(
@@ -553,7 +1040,44 @@ class ProjectService {
     }
 
     project.owner = ownerId;
-    await Project.db.updateRow(session, project);
+    Settings? restarted;
+    if (authz.isPublic && user != null) {
+      if (user.issuer != AuthService.guestIssuer) {
+        project.expires = null;
+      } else if (project.expires == null) {
+        restarted = await SettingsService().getSettings(session);
+        project.expires = endOfDay(
+          DateTime.now().toUtc().add(projectRetention(restarted)),
+        );
+      }
+    }
+    final updated = await Project.db.updateRow(session, project);
+    // A signed-in user's project stopped rescheduling its cleanup call the
+    // last time one fired, so there may be none left to find the new date.
+    if (restarted != null && !updated.keptIndefinitely) {
+      await _rescheduleCleanup(session, updated, restarted);
+    }
+  }
+
+  /// Replaces [project]'s cleanup call with one due at its deadline.
+  Future<void> _rescheduleCleanup(
+    Session session,
+    Project project,
+    Settings settings,
+  ) async {
+    final folderName = project.folderName;
+    if (folderName == null || folderName.isEmpty) return;
+    await session.serverpod.futureCalls.cancel(folderName);
+    await session.serverpod.futureCalls
+        .callWithDelay(
+          deletionDeadline(
+            project,
+            settings,
+          ).difference(DateTime.now().toUtc()),
+          identifier: folderName,
+        )
+        .projectCleanup
+        .run(project);
   }
 
   /// Moves a project into [department], or out of every department when null.

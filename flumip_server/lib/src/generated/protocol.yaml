@@ -32,7 +32,13 @@ options:
   - deleteProjectOptions:
 project:
   - createProject:
+  - createConfiguredProject:
   - deleteProject:
+  - extendProject:
+  - setKeptIndefinitely:
+  - getShareToken:
+  - resetShareToken:
+  - redeemShareToken:
   - getProjects:
   - getProject:
   - addGeneToProject:
@@ -58,6 +64,7 @@ settings:
   - setSettingsPassword:
   - settingsPasswordIsDefault:
   - getAuthAdminStatus:
+  - getUsageStats:
   - sendTestMail:
 snp:
   - listSnpsForGenome:

@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Below this, a master–detail cannot show both panes and collapses to one.
 ///
@@ -28,8 +28,7 @@ const double kSplitWidth = 840;
 ///     `TabBarView`. A cap outside it would leave the scrollbar at the window
 ///     edge, a thousand pixels from the content it scrolls — so there the cap has
 ///     to live *inside* the scroll view.
-///  2. The three surfaces want three different widths ([content], [form],
-///     [wide]).
+///  2. The surfaces want different widths ([content], [form]).
 ///  3. The genome tab is a master–detail and needs the rail rebuilt, not just a
 ///     cap.
 ///  4. The `TabBar` lives in `AppBar.bottom` and should stay full-bleed. Chrome
@@ -70,10 +69,6 @@ class ContentWidth extends StatelessWidget {
   /// `extract_coding_gene_exons.sh` needs about 420px, and at 900 it was
   /// truncated inside its own field.
   static const double form = 1080;
-
-  /// The genome master–detail, which uses width productively — but 3400px of SNP
-  /// tile is still absurd.
-  static const double wide = 1800;
 
   final double maxWidth;
   final EdgeInsetsGeometry padding;

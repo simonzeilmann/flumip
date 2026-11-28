@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'status_colors.dart';
 
@@ -15,6 +15,12 @@ import 'status_colors.dart';
 /// indicator, buttons and checkboxes rendered purple while every hand-written
 /// accent was blue. Nobody chose that; it is what this file exists to end.
 const Color seedColour = Color(0xFF1565C0); // Blue 800
+
+/// The gap between a dialog and the window edge; see `dialogTheme` below.
+const EdgeInsets kDialogInset = EdgeInsets.symmetric(
+  horizontal: 16,
+  vertical: 24,
+);
 
 /// The one theme for the app.
 ///
@@ -81,8 +87,14 @@ ThemeData buildAppTheme() {
     // Floating, so a snack bar never covers the sticky save bar in settings.
     snackBarTheme: const SnackBarThemeData(behavior: SnackBarBehavior.floating),
 
+    // ⚠️ 16px a side, not Material's 40. On a 375px phone the default left a
+    // dialog 295px wide — a result file of 80-column lines showed a third of
+    // each. A wide window never sees the difference: every dialog here is
+    // narrower than the window anyway. `DialogBody` subtracts this inset, so
+    // the two have to change together.
     dialogTheme: DialogThemeData(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+      insetPadding: kDialogInset,
     ),
 
     // No `chipTheme`: there is not one Material `Chip` in the app. Every chip is

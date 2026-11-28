@@ -2,19 +2,18 @@ import 'package:flumip_flutter/genome/genome_detail_pane.dart';
 import 'package:flumip_flutter/genome/genome_rail.dart';
 import 'package:flumip_flutter/genome/genome_tab.dart';
 import 'package:flumip_flutter/ui/theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'genome_controller_test.dart' show Harness, genomeFixture;
 
 /// The genome tab, pumped whole.
 ///
-/// ⚠️ Only the rail is exercised here. Selecting a genome builds
-/// `GenomeDetailPane`, which builds `SnpSection` — and that one still reads the
-/// app-wide `client` in its own `initState`, so a test that selected a genome
-/// would reach for the network. That is the next conversion, and until it lands
-/// the split is: the rail here, the detail pane in `genome_detail_pane_test`,
-/// and everything the tab *does* in `genome_controller_test`.
+/// ⚠️ The SNP list is a stand-in. `SnpSection` reads the app-wide `client` in
+/// its own `initState`, and a wide tab opens its first genome by itself — so
+/// without one, every test here with a genome would reach for the network. The
+/// detail pane has its own tests in `genome_detail_pane_test`, and everything
+/// the tab *does* is in `genome_controller_test`.
 Future<Harness> pumpTab(
   WidgetTester tester,
   Harness harness, {
@@ -27,7 +26,12 @@ Future<Harness> pumpTab(
   await tester.pumpWidget(
     MaterialApp(
       theme: buildAppTheme(),
-      home: Scaffold(body: GenomeTab(controller: harness.controller)),
+      home: Scaffold(
+        body: GenomeTab(
+          controller: harness.controller,
+          snpSection: (_) => const SizedBox(key: Key('snp-section')),
+        ),
+      ),
     ),
   );
   return harness;
@@ -40,16 +44,46 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(GenomeRail), findsOneWidget);
-    expect(find.text('Homo sapiens'), findsOneWidget);
+    // Twice: in the rail, and as the open genome's category in the detail.
+    expect(find.text('Homo sapiens'), findsNWidgets(2));
     expect(find.text('Mus musculus'), findsOneWidget);
   });
 
-  testWidgets('nothing selected asks you to pick one', (tester) async {
-    await pumpTab(tester, Harness());
+  testWidgets('a wide window opens the first genome by itself', (tester) async {
+    final h = Harness(
+      categories: ['Mus musculus', 'Homo sapiens'],
+      genomes: [
+        genomeFixture(id: 2, name: 'hs1'),
+        genomeFixture(name: 'hg38'),
+      ],
+    );
+    h.genome = genomeFixture(name: 'hg38');
+    await pumpTab(tester, h);
+    await tester.pumpAndSettle();
+
+    // The first category after sorting, and its first genome by name.
+    expect(h.controller.expandedCategory, 'Homo sapiens');
+    expect(h.controller.selectedGenome?.name, 'hg38');
+    expect(find.byType(GenomeDetailPane), findsOneWidget);
+    expect(find.text('Select a genome.'), findsNothing);
+  });
+
+  testWidgets('with no genomes the detail asks you to pick one', (
+    tester,
+  ) async {
+    await pumpTab(tester, Harness(genomes: []));
     await tester.pumpAndSettle();
 
     expect(find.text('Select a genome.'), findsOneWidget);
     expect(find.byType(GenomeDetailPane), findsNothing);
+  });
+
+  testWidgets('both panes are outlined cards', (tester) async {
+    await pumpTab(tester, Harness());
+    await tester.pumpAndSettle();
+
+    // The rail, the genome header, and the SNP list.
+    expect(find.byType(Card), findsNWidgets(3));
   });
 
   testWidgets('opening a category lists its genomes', (tester) async {
@@ -59,7 +93,9 @@ void main() {
         genomeFixture(id: 2, name: 'hs1'),
       ],
     );
-    await pumpTab(tester, h);
+    // Narrow, so the first genome is not opened and its name is only in the
+    // rail.
+    await pumpTab(tester, h, size: const Size(700, 900));
     await tester.pumpAndSettle();
 
     await tester.tap(find.text('Homo sapiens'));
@@ -77,14 +113,12 @@ void main() {
     expect(find.textContaining('no route to host'), findsOneWidget);
   });
 
-  testWidgets('the library menu reaches the controller', (tester) async {
+  testWidgets('the scan button reaches the controller', (tester) async {
     final h = Harness();
     await pumpTab(tester, h);
     await tester.pumpAndSettle();
     h.calls.clear();
 
-    await tester.tap(find.byIcon(Icons.more_vert));
-    await tester.pumpAndSettle();
     await tester.tap(find.text('Scan for new genomes'));
     await tester.pumpAndSettle();
 
@@ -128,5 +162,7 @@ void main() {
 
     expect(find.byType(GenomeRail), findsOneWidget);
     expect(find.text('Select a genome.'), findsNothing);
+    // Not opened for the reader: here the detail would replace the list.
+    expect(h.controller.selectedGenome, isNull);
   });
 }

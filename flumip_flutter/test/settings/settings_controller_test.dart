@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'settings_form_test.dart' show settingsFixture;
+import 'usage_overview_test.dart' show usageFixture;
 
 /// The settings tab's logic, with the server replaced by closures.
 ///
@@ -29,9 +30,19 @@ class Harness {
     this.settings,
     this.smtpConfigured = true,
     this.passwordIsDefault = false,
+    this.withUsage = false,
   }) {
     _build();
   }
+
+  /// Whether the controller is given a usage loader at all, which the app
+  /// always does and most of these tests have no use for.
+  final bool withUsage;
+  UsageStatsDto? usage;
+  Object? usageThrows;
+
+  /// Kept apart from [calls], whose exact order several tests pin down.
+  final usageCalls = <String>[];
 
   UserSettingsDto? access;
   Settings? settings;
@@ -104,6 +115,13 @@ class Harness {
         signedOut = true;
       },
       auth: auth,
+      loadUsage: withUsage
+          ? (password) async {
+              usageCalls.add('usage "$password"');
+              if (usageThrows != null) throw usageThrows!;
+              return usage ?? usageFixture();
+            }
+          : null,
     );
     controller.messages.listen(messages.add);
   }
@@ -548,6 +566,84 @@ void main() {
 
     expect(h.controller.view, SettingsView.noSettings);
     expect(h.controller.settings, isNull);
+  });
+
+  group('usage overview', () {
+    test('is loaded with the settings', () async {
+      final h = Harness(access: accessFixture(isAdmin: true), withUsage: true);
+      addTearDown(h.controller.dispose);
+
+      await h.controller.load();
+
+      expect(h.controller.hasUsage, isTrue);
+      expect(h.usageCalls, ['usage ""']);
+      expect(h.controller.usage?.projects, usageFixture().projects);
+      expect(h.controller.usageLoading, isFalse);
+    });
+
+    test('is not shown where nothing provides it', () async {
+      final h = Harness(access: accessFixture(isAdmin: true));
+      addTearDown(h.controller.dispose);
+
+      await h.controller.load();
+
+      expect(h.controller.hasUsage, isFalse);
+      expect(h.controller.usage, isNull);
+    });
+
+    test('a failure stays inside the overview, not the tab banner', () async {
+      // The rest of the tab works without the numbers, so a slow `df` or a
+      // refused call must not look like the settings failed to load.
+      final h = Harness(access: accessFixture(isAdmin: true), withUsage: true)
+        ..usageThrows = Exception('df hung');
+      addTearDown(h.controller.dispose);
+
+      await h.controller.load();
+
+      expect(h.controller.view, SettingsView.adminForm);
+      expect(h.controller.errorMessage, isNull);
+      expect(h.controller.usageError, contains('df hung'));
+    });
+
+    test('a refresh keeps the old numbers until the new ones arrive', () async {
+      final h = Harness(access: accessFixture(isAdmin: true), withUsage: true);
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      h.usage = usageFixture(projects: 42);
+      final refresh = h.controller.refreshUsage();
+      expect(h.controller.usageLoading, isTrue);
+      expect(h.controller.usage?.projects, usageFixture().projects);
+      await refresh;
+
+      expect(h.controller.usage?.projects, 42);
+      expect(h.controller.usageLoading, isFalse);
+    });
+
+    test('a refresh that succeeds clears an earlier failure', () async {
+      final h = Harness(access: accessFixture(isAdmin: true), withUsage: true)
+        ..usageThrows = Exception('down');
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      h.usageThrows = null;
+      await h.controller.refreshUsage();
+
+      expect(h.controller.usageError, isNull);
+      expect(h.controller.usage, isNotNull);
+    });
+
+    test('⚠️ signing out clears it', () async {
+      final h = Harness(access: accessFixture(isAdmin: true), withUsage: true);
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      h.access = accessFixture();
+      h.auth.notifyListeners();
+      await pumpEventQueue();
+
+      expect(h.controller.usage, isNull);
+    });
   });
 
   test('the error can be dismissed', () async {

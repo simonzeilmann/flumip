@@ -10,6 +10,7 @@
 // ignore_for_file: invalid_use_of_internal_member
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
+import 'dart:async' as _ida;
 import 'package:flumip_server/src/generated/protocol.dart' as _ijyeyqvr;
 import 'package:serverpod/serverpod.dart' as _is;
 
@@ -32,10 +33,12 @@ abstract class AuthSession
     required this.email,
     bool? isAdmin,
     this.departments,
+    bool? isGuest,
     DateTime? created,
     required this.expires,
     DateTime? lastSeen,
   }) : isAdmin = isAdmin ?? false,
+       isGuest = isGuest ?? false,
        created = created ?? DateTime.now(),
        lastSeen = lastSeen ?? DateTime.now();
 
@@ -46,6 +49,7 @@ abstract class AuthSession
     required String email,
     bool? isAdmin,
     List<String>? departments,
+    bool? isGuest,
     DateTime? created,
     required DateTime expires,
     DateTime? lastSeen,
@@ -65,6 +69,9 @@ abstract class AuthSession
           : _ijyeyqvr.Protocol().deserialize<List<String>>(
               jsonSerialization['departments'],
             ),
+      isGuest: jsonSerialization['isGuest'] == null
+          ? null
+          : _is.BoolJsonExtension.fromJson(jsonSerialization['isGuest']),
       created: jsonSerialization['created'] == null
           ? null
           : _is.DateTimeJsonExtension.fromJson(jsonSerialization['created']),
@@ -95,6 +102,15 @@ abstract class AuthSession
   /// call, so carrying the groups here keeps that at one query instead of two.
   List<String>? departments;
 
+  /// An anonymous visitor on a public instance rather than somebody who signed
+  /// in through the identity provider. Created by `POST /auth/guest` once the
+  /// entry notice is accepted, never by `/auth/callback`.
+  ///
+  /// Guest sessions live much longer than signed-in ones and are extended on
+  /// every visit — the cookie is the only thing tying a visitor to their
+  /// projects — and they are refused outright while public mode is off.
+  bool isGuest;
+
   DateTime created;
 
   DateTime expires;
@@ -113,7 +129,8 @@ abstract class AuthSession
     String? cookieHash,
     String? email,
     bool? isAdmin,
-    List<String>? departments,
+    List<String>? departments = const _is.$UndefinedList<String>(),
+    bool? isGuest,
     DateTime? created,
     DateTime? expires,
     DateTime? lastSeen,
@@ -128,6 +145,7 @@ abstract class AuthSession
       'email': email,
       'isAdmin': isAdmin,
       if (departments != null) 'departments': departments?.toJson(),
+      'isGuest': isGuest,
       'created': created.toJson(),
       'expires': expires.toJson(),
       'lastSeen': lastSeen.toJson(),
@@ -177,6 +195,7 @@ class _AuthSessionImpl extends AuthSession {
     required String email,
     bool? isAdmin,
     List<String>? departments,
+    bool? isGuest,
     DateTime? created,
     required DateTime expires,
     DateTime? lastSeen,
@@ -187,6 +206,7 @@ class _AuthSessionImpl extends AuthSession {
          email: email,
          isAdmin: isAdmin,
          departments: departments,
+         isGuest: isGuest,
          created: created,
          expires: expires,
          lastSeen: lastSeen,
@@ -202,7 +222,8 @@ class _AuthSessionImpl extends AuthSession {
     String? cookieHash,
     String? email,
     bool? isAdmin,
-    Object? departments = _Undefined,
+    List<String>? departments = const _is.$UndefinedList<String>(),
+    bool? isGuest,
     DateTime? created,
     DateTime? expires,
     DateTime? lastSeen,
@@ -213,9 +234,10 @@ class _AuthSessionImpl extends AuthSession {
       cookieHash: cookieHash ?? this.cookieHash,
       email: email ?? this.email,
       isAdmin: isAdmin ?? this.isAdmin,
-      departments: departments is List<String>?
-          ? departments
-          : this.departments?.map((e0) => e0).toList(),
+      departments: departments is _is.UndefinedSentinel
+          ? this.departments?.map((e0) => e0).toList()
+          : departments,
+      isGuest: isGuest ?? this.isGuest,
       created: created ?? this.created,
       expires: expires ?? this.expires,
       lastSeen: lastSeen ?? this.lastSeen,
@@ -242,6 +264,9 @@ class AuthSessionUpdateTable extends _is.UpdateTable<AuthSessionTable> {
     List<String>? value,
   ) => _is.ColumnValue(table.departments, value);
 
+  _is.ColumnValue<bool, bool> isGuest(bool value) =>
+      _is.ColumnValue(table.isGuest, value);
+
   _is.ColumnValue<DateTime, DateTime> created(DateTime value) =>
       _is.ColumnValue(table.created, value);
 
@@ -260,6 +285,7 @@ class AuthSessionTable extends _is.Table<int?> {
     email = _is.ColumnString('email', this);
     isAdmin = _is.ColumnBool('isAdmin', this, hasDefault: true);
     departments = _is.ColumnSerializable<List<String>>('departments', this);
+    isGuest = _is.ColumnBool('isGuest', this, hasDefault: true);
     created = _is.ColumnDateTime('created', this, hasDefault: true);
     expires = _is.ColumnDateTime('expires', this);
     lastSeen = _is.ColumnDateTime('lastSeen', this, hasDefault: true);
@@ -280,6 +306,15 @@ class AuthSessionTable extends _is.Table<int?> {
   /// call, so carrying the groups here keeps that at one query instead of two.
   late final _is.ColumnSerializable<List<String>> departments;
 
+  /// An anonymous visitor on a public instance rather than somebody who signed
+  /// in through the identity provider. Created by `POST /auth/guest` once the
+  /// entry notice is accepted, never by `/auth/callback`.
+  ///
+  /// Guest sessions live much longer than signed-in ones and are extended on
+  /// every visit — the cookie is the only thing tying a visitor to their
+  /// projects — and they are refused outright while public mode is off.
+  late final _is.ColumnBool isGuest;
+
   late final _is.ColumnDateTime created;
 
   late final _is.ColumnDateTime expires;
@@ -294,6 +329,7 @@ class AuthSessionTable extends _is.Table<int?> {
     email,
     isAdmin,
     departments,
+    isGuest,
     created,
     expires,
     lastSeen,
@@ -374,6 +410,69 @@ class AuthSessionRepository {
       transaction: transaction,
       lockMode: lockMode,
       lockBehavior: lockBehavior,
+    );
+  }
+
+  /// Emits [AuthSession]s matching the given query parameters every time the
+  /// source tables are modified.
+  ///
+  /// Use [where] to specify which items to include in the return value.
+  /// If none is specified, all items will be returned.
+  ///
+  /// To specify the order of the items use [orderBy] or [orderByList]
+  /// when sorting by multiple columns.
+  ///
+  /// The maximum number of items can be set by [limit]. If no limit is set,
+  /// all items matching the query will be returned.
+  ///
+  /// [offset] defines how many items to skip, after which [limit] (or all)
+  /// items are read from the database.
+  ///
+  /// Use [throttle] to specify the minimum interval between queries. It can
+  /// also be set to `null`, in which case the stream will only be throttled
+  /// when its subscription is paused.
+  ///
+  /// Source tables are collected from the queried table, [where], [orderBy],
+  /// [orderByList], and the [include] graph. [alsoTriggerOnTables] is added
+  /// to that set. Pass [Table] instances such as `AuthSession.t`.
+  ///
+  /// Raw [Expression] SQL is not inspected. Tables referenced only in raw
+  /// SQL must be passed via [alsoTriggerOnTables].
+  ///
+  /// The stream always reads committed state and never joins an ambient
+  /// [Transaction]. Emissions for a write fire after that write commits.
+  ///
+  /// Currently only supported on SQLite. Calling this method on PostgreSQL
+  /// throws an [UnsupportedError].
+  ///
+  /// ```dart
+  /// var subscription = Persons.db.watch(
+  ///   session,
+  ///   where: (t) => t.lastName.equals('Jones'),
+  ///   orderBy: (t) => t.firstName,
+  ///   limit: 100,
+  /// ).listen((persons) {
+  ///   // Handle the latest matching rows.
+  /// });
+  /// ```
+  _ida.Stream<List<AuthSession>> watch(
+    _is.DatabaseSession session, {
+    _is.WhereExpressionBuilder<AuthSessionTable>? where,
+    int? limit,
+    int? offset,
+    _is.OrderByBuilder<AuthSessionTable>? orderBy,
+    _is.OrderByListBuilder<AuthSessionTable>? orderByList,
+    Duration? throttle = const Duration(milliseconds: 30),
+    Iterable<_is.Table>? alsoTriggerOnTables,
+  }) {
+    return session.db.watch<AuthSession>(
+      where: where?.call(AuthSession.t),
+      orderBy: orderBy?.call(AuthSession.t),
+      orderByList: orderByList?.call(AuthSession.t),
+      limit: limit,
+      offset: offset,
+      throttle: throttle,
+      alsoTriggerOnTables: alsoTriggerOnTables,
     );
   }
 

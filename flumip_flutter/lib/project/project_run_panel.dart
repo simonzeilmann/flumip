@@ -1,8 +1,9 @@
 import 'package:flumip_client/flumip_client.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../format.dart';
 import '../ui/error_banner.dart';
+import '../ui/info_banner.dart';
 import '../ui/theme.dart';
 import '../ui/warning_banner.dart';
 import 'mipgen_progress.dart';
@@ -75,19 +76,28 @@ class ProjectRunPanel extends StatelessWidget {
     // One derivation, shared with the collapsed row's pill, so the two cannot
     // disagree about what this project is doing.
     final state = ProjectState.of(project);
-    final idle = !state.isRunning && !state.isFinished;
+    // ⚠️ A failed project is idle too: the server lets it run again, and its
+    // message says to. Leaving the start section out stranded it with an error
+    // and no button.
+    final idle = !state.isRunning && !state.succeeded;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 16,
       children: [
-        if (idle) _BedFileStep(project: project, onCreate: onCreateBedFile),
-        if (project.bedFileCreated && idle) _startSection(context),
-        if (state.isRunning)
-          MipgenProgressPanel(progress: progress, elapsed: _elapsed),
-        if (state.succeeded) _resultSection(context),
+        // First, so the reason reads before the button that retries.
         if (state == ProjectState.failed)
           ErrorBanner('The design failed: ${project.error}'),
+        if (idle) _BedFileStep(project: project, onCreate: onCreateBedFile),
+        if (project.bedFileCreated && idle) _startSection(context),
+        if (state == ProjectState.queued)
+          const InfoBanner(
+            'Waiting for a free slot: this server runs a limited number of '
+            'designs at once. Yours starts by itself — you can close this page.',
+          )
+        else if (state.isRunning)
+          MipgenProgressPanel(progress: progress, elapsed: _elapsed),
+        if (state.succeeded) _resultSection(context),
       ],
     );
   }

@@ -14,6 +14,8 @@ import 'package:flumip_server/src/generated/custom_snp_request_dto.dart'
     as _iiiv2d81;
 import 'package:flumip_server/src/generated/future_calls.dart' as _i9339m0o;
 import 'package:flumip_server/src/generated/genome.dart' as _i2jfp72f;
+import 'package:flumip_server/src/generated/project_draft_dto.dart'
+    as _ix7q5lqe;
 import 'package:flumip_server/src/generated/project_options.dart' as _i83mfwb1;
 import 'package:flumip_server/src/generated/settings.dart' as _iycfx74a;
 import 'package:serverpod/serverpod.dart' as _is;
@@ -462,6 +464,19 @@ class Endpoints extends _is.EndpointDispatch {
                 params['description'],
               ),
         ),
+        'createConfiguredProject': _is.MethodConnector(
+          name: 'createConfiguredProject',
+          params: {
+            'draft': _is.ParameterDescription(
+              name: 'draft',
+              type: _is.getType<_ix7q5lqe.ProjectDraftDto>(),
+              nullable: false,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['project'] as _iemg8ri2.ProjectEndpoint)
+                  .createConfiguredProject(session, params['draft']),
+        ),
         'deleteProject': _is.MethodConnector(
           name: 'deleteProject',
           params: {
@@ -476,6 +491,80 @@ class Endpoints extends _is.EndpointDispatch {
                 session,
                 params['id'],
               ),
+        ),
+        'extendProject': _is.MethodConnector(
+          name: 'extendProject',
+          params: {
+            'id': _is.ParameterDescription(
+              name: 'id',
+              type: _is.getType<int>(),
+              nullable: false,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['project'] as _iemg8ri2.ProjectEndpoint).extendProject(
+                session,
+                params['id'],
+              ),
+        ),
+        'setKeptIndefinitely': _is.MethodConnector(
+          name: 'setKeptIndefinitely',
+          params: {
+            'id': _is.ParameterDescription(
+              name: 'id',
+              type: _is.getType<int>(),
+              nullable: false,
+            ),
+            'kept': _is.ParameterDescription(
+              name: 'kept',
+              type: _is.getType<bool>(),
+              nullable: false,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['project'] as _iemg8ri2.ProjectEndpoint)
+                  .setKeptIndefinitely(session, params['id'], params['kept']),
+        ),
+        'getShareToken': _is.MethodConnector(
+          name: 'getShareToken',
+          params: {
+            'id': _is.ParameterDescription(
+              name: 'id',
+              type: _is.getType<int>(),
+              nullable: false,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['project'] as _iemg8ri2.ProjectEndpoint).getShareToken(
+                session,
+                params['id'],
+              ),
+        ),
+        'resetShareToken': _is.MethodConnector(
+          name: 'resetShareToken',
+          params: {
+            'id': _is.ParameterDescription(
+              name: 'id',
+              type: _is.getType<int>(),
+              nullable: false,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['project'] as _iemg8ri2.ProjectEndpoint)
+                  .resetShareToken(session, params['id']),
+        ),
+        'redeemShareToken': _is.MethodConnector(
+          name: 'redeemShareToken',
+          params: {
+            'token': _is.ParameterDescription(
+              name: 'token',
+              type: _is.getType<String>(),
+              nullable: false,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['project'] as _iemg8ri2.ProjectEndpoint)
+                  .redeemShareToken(session, params['token']),
         ),
         'getProjects': _is.MethodConnector(
           name: 'getProjects',
@@ -854,6 +943,19 @@ class Endpoints extends _is.EndpointDispatch {
           call: (_is.Session session, Map<String, dynamic> params) async =>
               (endpoints['settings'] as _ivmxe84z.SettingsEndpoint)
                   .getAuthAdminStatus(session, params['password']),
+        ),
+        'getUsageStats': _is.MethodConnector(
+          name: 'getUsageStats',
+          params: {
+            'password': _is.ParameterDescription(
+              name: 'password',
+              type: _is.getType<String?>(),
+              nullable: true,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['settings'] as _ivmxe84z.SettingsEndpoint)
+                  .getUsageStats(session, params['password']),
         ),
         'sendTestMail': _is.MethodConnector(
           name: 'sendTestMail',

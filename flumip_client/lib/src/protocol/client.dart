@@ -20,12 +20,14 @@ import 'package:flumip_client/src/protocol/custom_snp_request_dto.dart'
 import 'package:flumip_client/src/protocol/flumip_user_dto.dart' as _i15z9m0g;
 import 'package:flumip_client/src/protocol/genome.dart' as _ixuye8o9;
 import 'package:flumip_client/src/protocol/project.dart' as _iqi8mkqf;
+import 'package:flumip_client/src/protocol/project_draft_dto.dart' as _ilp6tr08;
 import 'package:flumip_client/src/protocol/project_file_dto.dart' as _i5l1g0eo;
 import 'package:flumip_client/src/protocol/project_options.dart' as _iqoum48a;
 import 'package:flumip_client/src/protocol/search_hit_dto.dart' as _i8y6t52d;
 import 'package:flumip_client/src/protocol/settings.dart' as _ibile1le;
 import 'package:flumip_client/src/protocol/snp.dart' as _iumnx4id;
 import 'package:flumip_client/src/protocol/snp_usage_dto.dart' as _idqeum9a;
+import 'package:flumip_client/src/protocol/usage_stats_dto.dart' as _imwlvl1z;
 import 'package:flumip_client/src/protocol/user_settings_dto.dart' as _ikcb9gvb;
 import 'package:http/http.dart' as _i85jenna;
 import 'package:serverpod_client/serverpod_client.dart' as _isc;
@@ -47,6 +49,9 @@ class EndpointAuth extends _isc.EndpointRef {
   /// Answered unauthenticated on purpose. It leaks only whether SSO is on and a
   /// label an administrator chose — both of which are visible from the sign-in
   /// page anyway.
+  ///
+  /// On a public instance it also carries what the entry notice shows, and how
+  /// long projects are kept — all of it shown to every visitor anyway.
   _ida.Future<_im9pga5k.AuthConfigDto> config() =>
       caller.callServerEndpoint<_im9pga5k.AuthConfigDto>('auth', 'config', {});
 
@@ -193,7 +198,9 @@ class EndpointGenome extends EndpointFlumip {
         {},
       );
 
-  /// Updates a genome.
+  /// Updates a genome: switches it on or off, or changes its description.
+  ///
+  /// **Administrators only** on an install with sign-in or public mode.
   ///
   /// \param session The current session.
   /// \param id The ID of the genome to update.
@@ -207,6 +214,10 @@ class EndpointGenome extends EndpointFlumip {
 
   /// Collects genomes from the genome directory.
   ///
+  /// Open to every signed-in user, not only administrators: it adds what
+  /// somebody already put on the server's disk and removes nothing that is
+  /// still there.
+  ///
   /// \param session The current session.
   /// \throws Exception if an error occurs during collection.
   _ida.Future<void> collectGenomes() =>
@@ -214,18 +225,29 @@ class EndpointGenome extends EndpointFlumip {
 
   /// Retrieves an SNP by its ID.
   ///
+  /// ⚠️ Filtered by [AuthorizationService.readableSnp]. This used to return any
+  /// row to anybody, which made every private SNP set — its name, owner and
+  /// server paths — one counted id away. What the project tile still needs, the
+  /// name of the set a project it can open runs with, is what that method
+  /// keeps.
+  ///
   /// \param session The current session.
   /// \param id The ID of the SNP to retrieve.
   /// \returns The SNP with the specified ID.
-  /// \throws Exception if an error occurs during retrieval.
+  /// \throws [ProjectAccessDeniedException] if the caller may not see it.
   _ida.Future<_iumnx4id.Snp> getSnp(int id) =>
       caller.callServerEndpoint<_iumnx4id.Snp>('genome', 'getSnp', {'id': id});
 
-  /// Retrieves all SNPs for a specific genome.
+  /// Retrieves the SNPs for a specific genome that the caller may be offered.
+  ///
+  /// ⚠️ The same answer as `SnpEndpoint.listSnpsForGenome`, through the same
+  /// [AuthorizationService.listableSnps]. It used to return every row,
+  /// everybody's private sets included, to anybody. Nothing in the app calls
+  /// it any more; it stays because removing it would be a protocol change.
   ///
   /// \param session The current session.
   /// \param genomeId The ID of the genome to retrieve SNPs for.
-  /// \returns A list of all SNPs for the specified genome.
+  /// \returns The SNPs for the specified genome the caller may see.
   /// \throws Exception if an error occurs during retrieval.
   _ida.Future<List<_iumnx4id.Snp>> getAllSnpForGenome(int genomeId) =>
       caller.callServerEndpoint<List<_iumnx4id.Snp>>(
@@ -255,9 +277,17 @@ class EndpointGenome extends EndpointFlumip {
         {'category': category},
       );
 
+  /// Builds the index a genome needs before it can be designed against.
+  ///
+  /// Open to every signed-in user, like [collectGenomes]: a genome found by a
+  /// scan is no use until this has run. It cannot be repeated — an indexed
+  /// genome refuses — and undoing it is [deleteFastaIndex], which is not open.
   _ida.Future<void> indexFasta(int id) =>
       caller.callServerEndpoint<void>('genome', 'indexFasta', {'id': id});
 
+  /// Removes a genome's index.
+  ///
+  /// **Administrators only** on an install with sign-in or public mode.
   _ida.Future<void> deleteFastaIndex(int id) =>
       caller.callServerEndpoint<void>('genome', 'deleteFastaIndex', {'id': id});
 }
@@ -337,6 +367,9 @@ class EndpointOptions extends EndpointFlumip {
 
   /// Updates project options.
   ///
+  /// Writes the row named by [id] — never the one `options.id` names — and
+  /// only after checking the caller may touch every project using it.
+  ///
   /// \param session The current session.
   /// \param id The ID of the project options to update.
   /// \param options The [ProjectOptions] object to update.
@@ -381,12 +414,95 @@ class EndpointProject extends EndpointFlumip {
     {'name': name, 'options': options, 'description': description},
   );
 
+  /// Creates a project with its genome, SNP set and genes already chosen.
+  ///
+  /// What the create-project form calls: one request that makes the whole
+  /// project or nothing. Like [createProject] it needs no project access check —
+  /// there is no project yet — and the SNP set is checked against the caller in
+  /// the service.
+  ///
+  /// \param session The current session.
+  /// \param draft What the form collected.
+  /// \returns The created [Project] object.
+  _ida.Future<_iqi8mkqf.Project> createConfiguredProject(
+    _ilp6tr08.ProjectDraftDto draft,
+  ) => caller.callServerEndpoint<_iqi8mkqf.Project>(
+    'project',
+    'createConfiguredProject',
+    {'draft': draft},
+  );
+
   /// Deletes a project by ID.
   ///
   /// \param session The current session.
   /// \param id The ID of the project to delete.
   _ida.Future<void> deleteProject(int id) =>
       caller.callServerEndpoint<void>('project', 'deleteProject', {'id': id});
+
+  /// Pushes the project's automatic deletion back, up to the server's maximum.
+  ///
+  /// Returns the project with its new [Project.expires]; unchanged when it is
+  /// already as late as it can go.
+  ///
+  /// \param session The current session.
+  /// \param id The ID of the project.
+  _ida.Future<_iqi8mkqf.Project> extendProject(int id) =>
+      caller.callServerEndpoint<_iqi8mkqf.Project>('project', 'extendProject', {
+        'id': id,
+      });
+
+  /// Exempts a project from automatic deletion, or puts it back under it with a
+  /// fresh retention window.
+  ///
+  /// **Administrators only**, guarded like [setProjectOwner] by
+  /// [AuthorizationService.requireAdmin] rather than `requireProject`: an owner
+  /// may keep their project longer, up to the server's limit, but lifting the
+  /// limit altogether is the operator's decision.
+  ///
+  /// \param session The current session.
+  /// \param id The ID of the project.
+  /// \param kept Whether the project is kept indefinitely.
+  _ida.Future<_iqi8mkqf.Project> setKeptIndefinitely(int id, bool kept) =>
+      caller.callServerEndpoint<_iqi8mkqf.Project>(
+        'project',
+        'setKeptIndefinitely',
+        {'id': id, 'kept': kept},
+      );
+
+  /// The token for this project's share link, minted on first request.
+  ///
+  /// The app builds the link as `<site>/#/p/<token>`. Anyone who opens it gets
+  /// the project in their own list, with the same access as its owner.
+  ///
+  /// \param session The current session.
+  /// \param id The ID of the project.
+  _ida.Future<String> getShareToken(int id) =>
+      caller.callServerEndpoint<String>('project', 'getShareToken', {'id': id});
+
+  /// Withdraws the project's share link and returns the new token.
+  ///
+  /// The old link stops working, and everybody who opened it loses access.
+  ///
+  /// \param session The current session.
+  /// \param id The ID of the project.
+  _ida.Future<String> resetShareToken(int id) => caller
+      .callServerEndpoint<String>('project', 'resetShareToken', {'id': id});
+
+  /// Opens a project from its share link and adds it to the caller's list.
+  ///
+  /// ⚠️ Deliberately **not** guarded by `requireProject`: holding the token is
+  /// the permission, exactly as it is for `/ucsc_track/<token>`. It is still
+  /// behind the endpoint's login gate, so on a public instance only somebody
+  /// who accepted the entry notice gets this far.
+  ///
+  /// \param session The current session.
+  /// \param token The token from the link.
+  _ida.Future<_iqi8mkqf.Project> redeemShareToken(String token) =>
+      caller.callServerEndpoint<_iqi8mkqf.Project>(
+        'project',
+        'redeemShareToken',
+        {'token': token},
+      );
 
   /// Retrieves all projects.
   ///
@@ -540,6 +656,8 @@ class EndpointProject extends EndpointFlumip {
   /// ordinary user has to be able to read this to render their own switch.
   ///
   /// \param session The current session.
+  ///
+  /// False for a guest on a public instance, who has no address to send to.
   _ida.Future<bool> notificationsAvailable() =>
       caller.callServerEndpoint<bool>('project', 'notificationsAvailable', {});
 
@@ -745,6 +863,21 @@ class EndpointSettings extends _isc.EndpointRef {
     {'password': password},
   );
 
+  /// How many users, projects, SNP sets and genomes the server holds, and how
+  /// full the disks under the storage directories are.
+  ///
+  /// Gated like everything else here: user counts and paths are nobody else's
+  /// business.
+  ///
+  /// \param session The current session.
+  /// \param password The settings password, or null to rely on an admin session.
+  _ida.Future<_imwlvl1z.UsageStatsDto> getUsageStats(String? password) =>
+      caller.callServerEndpoint<_imwlvl1z.UsageStatsDto>(
+        'settings',
+        'getUsageStats',
+        {'password': password},
+      );
+
   /// Sends a test email so the SMTP configuration can be validated.
   ///
   /// \param session The current session.
@@ -807,6 +940,10 @@ class EndpointSnp extends EndpointFlumip {
   /// 2. PUT /snp_upload/<id>/<fileName>         x1 or x2, raw bytes
   /// 3. finishUpload(id)                        -> Snp (ready | indexing | failed)
   /// ```
+  ///
+  /// A guest's set is always private and gets a deletion date
+  /// (`Snp.expires`), which is also what makes the upload route hold its files
+  /// to the guest size limit.
   _ida.Future<_iumnx4id.Snp> createUpload(
     _iqct5zkb.CustomSnpRequestDto request,
   ) => caller.callServerEndpoint<_iumnx4id.Snp>('snp', 'createUpload', {

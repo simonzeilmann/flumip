@@ -23,6 +23,7 @@ void main() {
     /// A pending upload row with its directory made.
     Future<Snp> pending({
       SnpImportStatus status = SnpImportStatus.pending,
+      DateTime? expires,
     }) async {
       final root = createTempDir('flumip_upload');
       await overrideSettingsDirs(session, customSnpDir: root.path);
@@ -34,6 +35,7 @@ void main() {
         vcfPath: '',
         tbiPath: '',
         folder: '',
+        expires: expires,
       );
       final dir = await service.createUserDirectory(session, snp.id!);
       snp.folder = dir.path;
@@ -75,6 +77,22 @@ void main() {
         final snp = await pending();
         expect(
           await service.resolveUploadTarget(session, snp, 'panel.vcf.gz.tbi'),
+          isNotNull,
+        );
+      }, tags: ['unit']);
+
+      // ⚠️ An index sent along with a VCF is one nothing here ever reads: it
+      // goes straight to mipgen's tabix lookups. From a guest, that is refused.
+      test("but not into a guest's set, which takes the VCF alone", () async {
+        final snp = await pending(
+          expires: DateTime.now().toUtc().add(const Duration(days: 7)),
+        );
+        expect(
+          await service.resolveUploadTarget(session, snp, 'panel.vcf.gz.tbi'),
+          isNull,
+        );
+        expect(
+          await service.resolveUploadTarget(session, snp, 'panel.vcf.gz'),
           isNotNull,
         );
       }, tags: ['unit']);
@@ -242,6 +260,7 @@ void main() {
       bool withTbi = false,
       int extraVcfs = 0,
       List<int>? vcfBytes,
+      DateTime? expires,
     }) async {
       final root = createTempDir('flumip_settle');
       await overrideSettingsDirs(session, customSnpDir: root.path);
@@ -252,6 +271,7 @@ void main() {
         vcfPath: '',
         tbiPath: '',
         folder: '',
+        expires: expires,
       );
       final dir = await service.createUserDirectory(session, snp.id!);
       if (withVcf) {
@@ -339,6 +359,131 @@ void main() {
       Directory(snp.folder).deleteSync(recursive: true);
       await service.settleUpload(session, snp);
       expect((await reload(snp)).status, SnpImportStatus.failed);
+    }, tags: ['unit']);
+
+    // A guest's set is the one with a deletion date. Its VCF is read through
+    // before anything else opens it, and it never keeps an index it was sent.
+    group("a guest's set", () {
+      final inAWeek = DateTime.now().toUtc().add(const Duration(days: 7));
+
+      /// tabix, as far as the service can tell: it leaves an index behind.
+      void tabixWritesAnIndex() {
+        fake.runHandler = (executable, arguments) {
+          if (executable != 'tabix') return null;
+          File('${arguments.last}.tbi').writeAsStringSync('built here');
+          return ProcessResult(0, 0, '', '');
+        };
+      }
+
+      test('with a real VCF is checked, indexed and made ready', () async {
+        final snp = await uploaded(
+          vcfBytes: bgzfOf(validVcf),
+          expires: inAWeek,
+        );
+        tabixWritesAnIndex();
+
+        await service.settleUpload(session, snp);
+
+        final done = await reload(snp);
+        expect(done.status, SnpImportStatus.ready);
+        expect(done.tbiPath, '${snp.folder}/panel.vcf.gz.tbi');
+        expect(
+          fake.runCalls.where((c) => c.executable == 'tabix'),
+          hasLength(1),
+        );
+      }, tags: ['unit']);
+
+      // ⚠️ The fixture every other test here calls a VCF. It has the right
+      // first and last bytes, which is all the server used to look at.
+      test('that only looks like bgzip never reaches tabix', () async {
+        final snp = await uploaded(
+          vcfBytes: completeBgzf(filler: 48),
+          expires: inAWeek,
+        );
+
+        await service.settleUpload(session, snp);
+
+        final done = await reload(snp);
+        expect(done.status, SnpImportStatus.failed);
+        expect(done.statusMessage, contains('damaged'));
+        expect(fake.runCalls.where((c) => c.executable == 'tabix'), isEmpty);
+      }, tags: ['unit']);
+
+      test('that is bgzip of something else never reaches tabix', () async {
+        final snp = await uploaded(
+          vcfBytes: bgzfOf('not a VCF\n' * 50),
+          expires: inAWeek,
+        );
+
+        await service.settleUpload(session, snp);
+
+        final done = await reload(snp);
+        expect(done.status, SnpImportStatus.failed);
+        expect(done.statusMessage, contains('does not read as a VCF'));
+        expect(fake.runCalls.where((c) => c.executable == 'tabix'), isEmpty);
+      }, tags: ['unit']);
+
+      // ⚠️ With an index present the set used to go straight to ready, and
+      // nothing on this server ever read either file.
+      test('with an index beside it loses the index and is checked', () async {
+        final snp = await uploaded(
+          withTbi: true,
+          vcfBytes: bgzfOf('not a VCF\n'),
+          expires: inAWeek,
+        );
+
+        await service.settleUpload(session, snp);
+
+        final done = await reload(snp);
+        expect(done.status, SnpImportStatus.failed);
+        expect(File('${snp.folder}/panel.vcf.gz.tbi').existsSync(), isFalse);
+      }, tags: ['unit']);
+
+      test(
+        'gets the index the server built, not the one it came with',
+        () async {
+          final snp = await uploaded(
+            withTbi: true,
+            vcfBytes: bgzfOf(validVcf),
+            expires: inAWeek,
+          );
+          tabixWritesAnIndex();
+
+          await service.settleUpload(session, snp);
+
+          expect((await reload(snp)).status, SnpImportStatus.ready);
+          expect(
+            File('${snp.folder}/panel.vcf.gz.tbi').readAsStringSync(),
+            'built here',
+          );
+        },
+        tags: ['unit'],
+      );
+
+      // A retry, and the rebuild a reconcile pass starts, both come in here
+      // rather than through settleUpload.
+      test('is checked again when its index is rebuilt', () async {
+        final snp = await uploaded(
+          vcfBytes: bgzfOf('not a VCF\n'),
+          expires: inAWeek,
+        );
+        snp.vcfPath = '${snp.folder}/panel.vcf.gz';
+
+        await service.buildTabixIndex(session, snp);
+
+        expect((await reload(snp)).status, SnpImportStatus.failed);
+        expect(fake.runCalls.where((c) => c.executable == 'tabix'), isEmpty);
+      }, tags: ['unit']);
+    });
+
+    // The check costs a pass over the file, and a member's can be 1.5 GB.
+    test("a member's set is not read through", () async {
+      final snp = await uploaded(vcfBytes: completeBgzf(filler: 48));
+      fake.stubRun('tabix', exitCode: 0);
+
+      await service.settleUpload(session, snp);
+
+      expect(fake.runCalls.where((c) => c.executable == 'tabix'), hasLength(1));
     }, tags: ['unit']);
   });
 

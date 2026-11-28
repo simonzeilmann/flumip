@@ -10,12 +10,15 @@
 // ignore_for_file: invalid_use_of_internal_member
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
+import 'dart:async' as _ida;
 import 'package:flumip_server/src/generated/protocol.dart' as _ijyeyqvr;
 import 'package:serverpod/serverpod.dart' as _is;
 
-/// An identity that has signed in through the configured OIDC provider.
+/// An identity that has signed in through the configured OIDC provider, or a
+/// guest on a public instance.
 ///
-/// Created on first sign-in and reused afterwards. `issuer` + `subject` is the
+/// Created on first sign-in and reused afterwards. A guest has issuer
+/// `flumip:guest` (`AuthService.guestIssuer`), a random subject and no email. `issuer` + `subject` is the
 /// identity key, because that is the only pair the spec guarantees to be stable
 /// and unique; `email` is treated as a mutable attribute and is deliberately
 /// *not* unique, so that moving an install to a different IdP does not fail on
@@ -31,6 +34,8 @@ abstract class FlumipUser
     required this.issuer,
     String? displayName,
     this.departments,
+    this.termsAcceptedAt,
+    this.termsVersion,
     DateTime? created,
     DateTime? lastLogin,
   }) : displayName = displayName ?? '',
@@ -44,6 +49,8 @@ abstract class FlumipUser
     required String issuer,
     String? displayName,
     List<String>? departments,
+    DateTime? termsAcceptedAt,
+    int? termsVersion,
     DateTime? created,
     DateTime? lastLogin,
   }) = _FlumipUserImpl;
@@ -60,6 +67,12 @@ abstract class FlumipUser
           : _ijyeyqvr.Protocol().deserialize<List<String>>(
               jsonSerialization['departments'],
             ),
+      termsAcceptedAt: jsonSerialization['termsAcceptedAt'] == null
+          ? null
+          : _is.DateTimeJsonExtension.fromJson(
+              jsonSerialization['termsAcceptedAt'],
+            ),
+      termsVersion: jsonSerialization['termsVersion'] as int?,
       created: jsonSerialization['created'] == null
           ? null
           : _is.DateTimeJsonExtension.fromJson(jsonSerialization['created']),
@@ -92,6 +105,17 @@ abstract class FlumipUser
   /// the same rule `AuthSession.isAdmin` already follows.
   List<String>? departments;
 
+  /// When this identity last accepted the public instance's entry notice, and
+  /// which `Settings.termsVersion` it accepted.
+  ///
+  /// Null on every identity that signed in through the identity provider, and
+  /// on every install that has never been in public mode. Kept as the record
+  /// that a guest agreed to the terms of use before getting in; raising
+  /// `Settings.termsVersion` makes every guest accept again.
+  DateTime? termsAcceptedAt;
+
+  int? termsVersion;
+
   DateTime created;
 
   DateTime lastLogin;
@@ -108,7 +132,9 @@ abstract class FlumipUser
     String? subject,
     String? issuer,
     String? displayName,
-    List<String>? departments,
+    List<String>? departments = const _is.$UndefinedList<String>(),
+    DateTime? termsAcceptedAt = const _is.$UndefinedDateTime(),
+    int? termsVersion,
     DateTime? created,
     DateTime? lastLogin,
   });
@@ -122,6 +148,8 @@ abstract class FlumipUser
       'issuer': issuer,
       'displayName': displayName,
       if (departments != null) 'departments': departments?.toJson(),
+      if (termsAcceptedAt != null) 'termsAcceptedAt': termsAcceptedAt?.toJson(),
+      if (termsVersion != null) 'termsVersion': termsVersion,
       'created': created.toJson(),
       'lastLogin': lastLogin.toJson(),
     };
@@ -170,6 +198,8 @@ class _FlumipUserImpl extends FlumipUser {
     required String issuer,
     String? displayName,
     List<String>? departments,
+    DateTime? termsAcceptedAt,
+    int? termsVersion,
     DateTime? created,
     DateTime? lastLogin,
   }) : super._(
@@ -179,6 +209,8 @@ class _FlumipUserImpl extends FlumipUser {
          issuer: issuer,
          displayName: displayName,
          departments: departments,
+         termsAcceptedAt: termsAcceptedAt,
+         termsVersion: termsVersion,
          created: created,
          lastLogin: lastLogin,
        );
@@ -193,7 +225,9 @@ class _FlumipUserImpl extends FlumipUser {
     String? subject,
     String? issuer,
     String? displayName,
-    Object? departments = _Undefined,
+    List<String>? departments = const _is.$UndefinedList<String>(),
+    DateTime? termsAcceptedAt = const _is.$UndefinedDateTime(),
+    Object? termsVersion = _Undefined,
     DateTime? created,
     DateTime? lastLogin,
   }) {
@@ -203,9 +237,13 @@ class _FlumipUserImpl extends FlumipUser {
       subject: subject ?? this.subject,
       issuer: issuer ?? this.issuer,
       displayName: displayName ?? this.displayName,
-      departments: departments is List<String>?
-          ? departments
-          : this.departments?.map((e0) => e0).toList(),
+      departments: departments is _is.UndefinedSentinel
+          ? this.departments?.map((e0) => e0).toList()
+          : departments,
+      termsAcceptedAt: termsAcceptedAt is _is.UndefinedSentinel
+          ? this.termsAcceptedAt
+          : termsAcceptedAt,
+      termsVersion: termsVersion is int? ? termsVersion : this.termsVersion,
       created: created ?? this.created,
       lastLogin: lastLogin ?? this.lastLogin,
     );
@@ -231,6 +269,12 @@ class FlumipUserUpdateTable extends _is.UpdateTable<FlumipUserTable> {
     List<String>? value,
   ) => _is.ColumnValue(table.departments, value);
 
+  _is.ColumnValue<DateTime, DateTime> termsAcceptedAt(DateTime? value) =>
+      _is.ColumnValue(table.termsAcceptedAt, value);
+
+  _is.ColumnValue<int, int> termsVersion(int? value) =>
+      _is.ColumnValue(table.termsVersion, value);
+
   _is.ColumnValue<DateTime, DateTime> created(DateTime value) =>
       _is.ColumnValue(table.created, value);
 
@@ -246,6 +290,8 @@ class FlumipUserTable extends _is.Table<int?> {
     issuer = _is.ColumnString('issuer', this);
     displayName = _is.ColumnString('displayName', this, hasDefault: true);
     departments = _is.ColumnSerializable<List<String>>('departments', this);
+    termsAcceptedAt = _is.ColumnDateTime('termsAcceptedAt', this);
+    termsVersion = _is.ColumnInt('termsVersion', this);
     created = _is.ColumnDateTime('created', this, hasDefault: true);
     lastLogin = _is.ColumnDateTime('lastLogin', this, hasDefault: true);
   }
@@ -268,6 +314,17 @@ class FlumipUserTable extends _is.Table<int?> {
   /// the same rule `AuthSession.isAdmin` already follows.
   late final _is.ColumnSerializable<List<String>> departments;
 
+  /// When this identity last accepted the public instance's entry notice, and
+  /// which `Settings.termsVersion` it accepted.
+  ///
+  /// Null on every identity that signed in through the identity provider, and
+  /// on every install that has never been in public mode. Kept as the record
+  /// that a guest agreed to the terms of use before getting in; raising
+  /// `Settings.termsVersion` makes every guest accept again.
+  late final _is.ColumnDateTime termsAcceptedAt;
+
+  late final _is.ColumnInt termsVersion;
+
   late final _is.ColumnDateTime created;
 
   late final _is.ColumnDateTime lastLogin;
@@ -280,6 +337,8 @@ class FlumipUserTable extends _is.Table<int?> {
     issuer,
     displayName,
     departments,
+    termsAcceptedAt,
+    termsVersion,
     created,
     lastLogin,
   ];
@@ -359,6 +418,69 @@ class FlumipUserRepository {
       transaction: transaction,
       lockMode: lockMode,
       lockBehavior: lockBehavior,
+    );
+  }
+
+  /// Emits [FlumipUser]s matching the given query parameters every time the
+  /// source tables are modified.
+  ///
+  /// Use [where] to specify which items to include in the return value.
+  /// If none is specified, all items will be returned.
+  ///
+  /// To specify the order of the items use [orderBy] or [orderByList]
+  /// when sorting by multiple columns.
+  ///
+  /// The maximum number of items can be set by [limit]. If no limit is set,
+  /// all items matching the query will be returned.
+  ///
+  /// [offset] defines how many items to skip, after which [limit] (or all)
+  /// items are read from the database.
+  ///
+  /// Use [throttle] to specify the minimum interval between queries. It can
+  /// also be set to `null`, in which case the stream will only be throttled
+  /// when its subscription is paused.
+  ///
+  /// Source tables are collected from the queried table, [where], [orderBy],
+  /// [orderByList], and the [include] graph. [alsoTriggerOnTables] is added
+  /// to that set. Pass [Table] instances such as `FlumipUser.t`.
+  ///
+  /// Raw [Expression] SQL is not inspected. Tables referenced only in raw
+  /// SQL must be passed via [alsoTriggerOnTables].
+  ///
+  /// The stream always reads committed state and never joins an ambient
+  /// [Transaction]. Emissions for a write fire after that write commits.
+  ///
+  /// Currently only supported on SQLite. Calling this method on PostgreSQL
+  /// throws an [UnsupportedError].
+  ///
+  /// ```dart
+  /// var subscription = Persons.db.watch(
+  ///   session,
+  ///   where: (t) => t.lastName.equals('Jones'),
+  ///   orderBy: (t) => t.firstName,
+  ///   limit: 100,
+  /// ).listen((persons) {
+  ///   // Handle the latest matching rows.
+  /// });
+  /// ```
+  _ida.Stream<List<FlumipUser>> watch(
+    _is.DatabaseSession session, {
+    _is.WhereExpressionBuilder<FlumipUserTable>? where,
+    int? limit,
+    int? offset,
+    _is.OrderByBuilder<FlumipUserTable>? orderBy,
+    _is.OrderByListBuilder<FlumipUserTable>? orderByList,
+    Duration? throttle = const Duration(milliseconds: 30),
+    Iterable<_is.Table>? alsoTriggerOnTables,
+  }) {
+    return session.db.watch<FlumipUser>(
+      where: where?.call(FlumipUser.t),
+      orderBy: orderBy?.call(FlumipUser.t),
+      orderByList: orderByList?.call(FlumipUser.t),
+      limit: limit,
+      offset: offset,
+      throttle: throttle,
+      alsoTriggerOnTables: alsoTriggerOnTables,
     );
   }
 

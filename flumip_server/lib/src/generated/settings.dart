@@ -10,14 +10,26 @@
 // ignore_for_file: invalid_use_of_internal_member
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
+import 'dart:async' as _ida;
 import 'package:serverpod/serverpod.dart' as _is;
 
 abstract class Settings
     implements _is.TableRow<int?>, _is.ProtocolSerialization {
   Settings._({
     this.id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
+    bool? publicMode,
+    int? maxProjectLifetimeDays,
+    int? guestMaxProjects,
+    int? guestSnpMaxMegabytes,
+    int? guestMaxSnps,
+    int? guestSnpRetentionDays,
+    int? termsVersion,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? maxConcurrentRuns,
+    int? maxBwaThreads,
     String? baseDir,
     String? projectDir,
     String? genomeDir,
@@ -45,8 +57,19 @@ abstract class Settings
     String? oidcAdminEmails,
     String? oidcDepartmentClaim,
     String? authPublicUrl,
-  }) : demoMode = demoMode ?? false,
-       demoModeRetentionHours = demoModeRetentionHours ?? 168,
+  }) : projectRetentionHours = projectRetentionHours ?? 48,
+       publicMode = publicMode ?? false,
+       maxProjectLifetimeDays = maxProjectLifetimeDays ?? 14,
+       guestMaxProjects = guestMaxProjects ?? 10,
+       guestSnpMaxMegabytes = guestSnpMaxMegabytes ?? 10,
+       guestMaxSnps = guestMaxSnps ?? 3,
+       guestSnpRetentionDays = guestSnpRetentionDays ?? 7,
+       termsVersion = termsVersion ?? 1,
+       publicNoticeText = publicNoticeText ?? '',
+       imprintUrl = imprintUrl ?? '',
+       privacyUrl = privacyUrl ?? '',
+       maxConcurrentRuns = maxConcurrentRuns ?? 0,
+       maxBwaThreads = maxBwaThreads ?? 0,
        baseDir = baseDir ?? '/opt/flumip',
        projectDir = projectDir ?? '/opt/flumip/projects',
        genomeDir = genomeDir ?? '/opt/flumip/data/genomes',
@@ -78,8 +101,19 @@ abstract class Settings
 
   factory Settings({
     int? id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
+    bool? publicMode,
+    int? maxProjectLifetimeDays,
+    int? guestMaxProjects,
+    int? guestSnpMaxMegabytes,
+    int? guestMaxSnps,
+    int? guestSnpRetentionDays,
+    int? termsVersion,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? maxConcurrentRuns,
+    int? maxBwaThreads,
     String? baseDir,
     String? projectDir,
     String? genomeDir,
@@ -112,11 +146,22 @@ abstract class Settings
   factory Settings.fromJson(Map<String, dynamic> jsonSerialization) {
     return Settings(
       id: jsonSerialization['id'] as int?,
-      demoMode: jsonSerialization['demoMode'] == null
+      projectRetentionHours: jsonSerialization['projectRetentionHours'] as int?,
+      publicMode: jsonSerialization['publicMode'] == null
           ? null
-          : _is.BoolJsonExtension.fromJson(jsonSerialization['demoMode']),
-      demoModeRetentionHours:
-          jsonSerialization['demoModeRetentionHours'] as int?,
+          : _is.BoolJsonExtension.fromJson(jsonSerialization['publicMode']),
+      maxProjectLifetimeDays:
+          jsonSerialization['maxProjectLifetimeDays'] as int?,
+      guestMaxProjects: jsonSerialization['guestMaxProjects'] as int?,
+      guestSnpMaxMegabytes: jsonSerialization['guestSnpMaxMegabytes'] as int?,
+      guestMaxSnps: jsonSerialization['guestMaxSnps'] as int?,
+      guestSnpRetentionDays: jsonSerialization['guestSnpRetentionDays'] as int?,
+      termsVersion: jsonSerialization['termsVersion'] as int?,
+      publicNoticeText: jsonSerialization['publicNoticeText'] as String?,
+      imprintUrl: jsonSerialization['imprintUrl'] as String?,
+      privacyUrl: jsonSerialization['privacyUrl'] as String?,
+      maxConcurrentRuns: jsonSerialization['maxConcurrentRuns'] as int?,
+      maxBwaThreads: jsonSerialization['maxBwaThreads'] as int?,
       baseDir: jsonSerialization['baseDir'] as String?,
       projectDir: jsonSerialization['projectDir'] as String?,
       genomeDir: jsonSerialization['genomeDir'] as String?,
@@ -163,15 +208,72 @@ abstract class Settings
   @override
   int? id;
 
-  bool demoMode;
-
-  /// How long a project survives on a demo install, in hours. 168 = 7 days.
+  /// How long a guest's project survives on a public instance, in hours, and
+  /// how much each "Keep longer" adds. 48 = 2 days.
   ///
   /// ⚠️ Read when the cleanup call *fires*, not only when it is scheduled, so
   /// raising it spares projects that were already queued. Lowering it cannot
   /// pull a scheduled deletion earlier — that project keeps the deadline it was
-  /// created with. See DemoModeCleanup.
-  int demoModeRetentionHours;
+  /// created with. See ProjectCleanupFutureCall.
+  ///
+  /// Was `demoModeRetentionHours`, from when a separate demo mode deleted every
+  /// project; public mode replaced it.
+  int projectRetentionHours;
+
+  /// Public mode: an instance open to anonymous visitors, like UCSC BLAT.
+  ///
+  /// Visitors accept the entry notice and become guests with their own projects,
+  /// isolated from each other and deleted after [projectRetentionHours];
+  /// administrators still sign in through the identity provider, so it can only
+  /// be switched on once single sign-on is fully configured, with at least one
+  /// administrator address (`SettingsEndpoint.updateSettings`). Overridden in
+  /// both directions by FLUMIP_PUBLIC_MODE. See docs/public-instance.md.
+  bool publicMode;
+
+  /// The furthest "Keep longer" can push a project's deletion, in days after it
+  /// was created. Never shorter than [projectRetentionHours].
+  int maxProjectLifetimeDays;
+
+  /// How many projects one guest may have at a time. Administrators and
+  /// signed-in users are not counted.
+  int guestMaxProjects;
+
+  /// The largest file a guest may upload as part of an SNP set, in megabytes.
+  /// Zero or less means guests cannot add SNP sets at all. They can only
+  /// upload: importing from a URL has the server fetch an address, which is
+  /// not something to offer anonymous visitors.
+  int guestSnpMaxMegabytes;
+
+  /// How many SNP sets one guest may have at a time. Zero or less means no
+  /// limit, as for [guestMaxProjects].
+  int guestMaxSnps;
+
+  /// How long a guest's SNP set is kept, in days, before it is deleted when
+  /// that day ends. Stamped into `Snp.expires` when the set is added; there
+  /// is no "Keep longer" for SNP sets.
+  int guestSnpRetentionDays;
+
+  /// Raise this to make every guest accept the entry notice again, for example
+  /// after changing [publicNoticeText]. Each guest records the version they
+  /// accepted (`FlumipUser.termsVersion`).
+  int termsVersion;
+
+  /// Replaces the terms-of-use paragraph of the entry notice. Empty uses the
+  /// default: non-commercial, academic research use only.
+  String publicNoticeText;
+
+  /// Links shown on the entry notice and in the footer. A public site in
+  /// Germany needs both an Impressum and a privacy policy.
+  String imprintUrl;
+
+  String privacyUrl;
+
+  /// How many mipgen runs may go at once; any more wait in a queue. 0 means no
+  /// limit, which is how every install behaved before this existed.
+  int maxConcurrentRuns;
+
+  /// The most bwa threads one run may ask for. 0 means no limit.
+  int maxBwaThreads;
 
   String baseDir;
 
@@ -235,8 +337,19 @@ abstract class Settings
   @_is.useResult
   Settings copyWith({
     int? id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
+    bool? publicMode,
+    int? maxProjectLifetimeDays,
+    int? guestMaxProjects,
+    int? guestSnpMaxMegabytes,
+    int? guestMaxSnps,
+    int? guestSnpRetentionDays,
+    int? termsVersion,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? maxConcurrentRuns,
+    int? maxBwaThreads,
     String? baseDir,
     String? projectDir,
     String? genomeDir,
@@ -270,8 +383,19 @@ abstract class Settings
     return {
       '__className__': 'Settings',
       if (id != null) 'id': id,
-      'demoMode': demoMode,
-      'demoModeRetentionHours': demoModeRetentionHours,
+      'projectRetentionHours': projectRetentionHours,
+      'publicMode': publicMode,
+      'maxProjectLifetimeDays': maxProjectLifetimeDays,
+      'guestMaxProjects': guestMaxProjects,
+      'guestSnpMaxMegabytes': guestSnpMaxMegabytes,
+      'guestMaxSnps': guestMaxSnps,
+      'guestSnpRetentionDays': guestSnpRetentionDays,
+      'termsVersion': termsVersion,
+      'publicNoticeText': publicNoticeText,
+      'imprintUrl': imprintUrl,
+      'privacyUrl': privacyUrl,
+      'maxConcurrentRuns': maxConcurrentRuns,
+      'maxBwaThreads': maxBwaThreads,
       'baseDir': baseDir,
       'projectDir': projectDir,
       'genomeDir': genomeDir,
@@ -307,8 +431,19 @@ abstract class Settings
     return {
       '__className__': 'Settings',
       if (id != null) 'id': id,
-      'demoMode': demoMode,
-      'demoModeRetentionHours': demoModeRetentionHours,
+      'projectRetentionHours': projectRetentionHours,
+      'publicMode': publicMode,
+      'maxProjectLifetimeDays': maxProjectLifetimeDays,
+      'guestMaxProjects': guestMaxProjects,
+      'guestSnpMaxMegabytes': guestSnpMaxMegabytes,
+      'guestMaxSnps': guestMaxSnps,
+      'guestSnpRetentionDays': guestSnpRetentionDays,
+      'termsVersion': termsVersion,
+      'publicNoticeText': publicNoticeText,
+      'imprintUrl': imprintUrl,
+      'privacyUrl': privacyUrl,
+      'maxConcurrentRuns': maxConcurrentRuns,
+      'maxBwaThreads': maxBwaThreads,
       'baseDir': baseDir,
       'projectDir': projectDir,
       'genomeDir': genomeDir,
@@ -369,8 +504,19 @@ class _Undefined {}
 class _SettingsImpl extends Settings {
   _SettingsImpl({
     int? id,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
+    bool? publicMode,
+    int? maxProjectLifetimeDays,
+    int? guestMaxProjects,
+    int? guestSnpMaxMegabytes,
+    int? guestMaxSnps,
+    int? guestSnpRetentionDays,
+    int? termsVersion,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? maxConcurrentRuns,
+    int? maxBwaThreads,
     String? baseDir,
     String? projectDir,
     String? genomeDir,
@@ -400,8 +546,19 @@ class _SettingsImpl extends Settings {
     String? authPublicUrl,
   }) : super._(
          id: id,
-         demoMode: demoMode,
-         demoModeRetentionHours: demoModeRetentionHours,
+         projectRetentionHours: projectRetentionHours,
+         publicMode: publicMode,
+         maxProjectLifetimeDays: maxProjectLifetimeDays,
+         guestMaxProjects: guestMaxProjects,
+         guestSnpMaxMegabytes: guestSnpMaxMegabytes,
+         guestMaxSnps: guestMaxSnps,
+         guestSnpRetentionDays: guestSnpRetentionDays,
+         termsVersion: termsVersion,
+         publicNoticeText: publicNoticeText,
+         imprintUrl: imprintUrl,
+         privacyUrl: privacyUrl,
+         maxConcurrentRuns: maxConcurrentRuns,
+         maxBwaThreads: maxBwaThreads,
          baseDir: baseDir,
          projectDir: projectDir,
          genomeDir: genomeDir,
@@ -437,8 +594,19 @@ class _SettingsImpl extends Settings {
   @override
   Settings copyWith({
     Object? id = _Undefined,
-    bool? demoMode,
-    int? demoModeRetentionHours,
+    int? projectRetentionHours,
+    bool? publicMode,
+    int? maxProjectLifetimeDays,
+    int? guestMaxProjects,
+    int? guestSnpMaxMegabytes,
+    int? guestMaxSnps,
+    int? guestSnpRetentionDays,
+    int? termsVersion,
+    String? publicNoticeText,
+    String? imprintUrl,
+    String? privacyUrl,
+    int? maxConcurrentRuns,
+    int? maxBwaThreads,
     String? baseDir,
     String? projectDir,
     String? genomeDir,
@@ -469,9 +637,22 @@ class _SettingsImpl extends Settings {
   }) {
     return Settings(
       id: id is int? ? id : this.id,
-      demoMode: demoMode ?? this.demoMode,
-      demoModeRetentionHours:
-          demoModeRetentionHours ?? this.demoModeRetentionHours,
+      projectRetentionHours:
+          projectRetentionHours ?? this.projectRetentionHours,
+      publicMode: publicMode ?? this.publicMode,
+      maxProjectLifetimeDays:
+          maxProjectLifetimeDays ?? this.maxProjectLifetimeDays,
+      guestMaxProjects: guestMaxProjects ?? this.guestMaxProjects,
+      guestSnpMaxMegabytes: guestSnpMaxMegabytes ?? this.guestSnpMaxMegabytes,
+      guestMaxSnps: guestMaxSnps ?? this.guestMaxSnps,
+      guestSnpRetentionDays:
+          guestSnpRetentionDays ?? this.guestSnpRetentionDays,
+      termsVersion: termsVersion ?? this.termsVersion,
+      publicNoticeText: publicNoticeText ?? this.publicNoticeText,
+      imprintUrl: imprintUrl ?? this.imprintUrl,
+      privacyUrl: privacyUrl ?? this.privacyUrl,
+      maxConcurrentRuns: maxConcurrentRuns ?? this.maxConcurrentRuns,
+      maxBwaThreads: maxBwaThreads ?? this.maxBwaThreads,
       baseDir: baseDir ?? this.baseDir,
       projectDir: projectDir ?? this.projectDir,
       genomeDir: genomeDir ?? this.genomeDir,
@@ -514,11 +695,44 @@ class _SettingsImpl extends Settings {
 class SettingsUpdateTable extends _is.UpdateTable<SettingsTable> {
   SettingsUpdateTable(super.table);
 
-  _is.ColumnValue<bool, bool> demoMode(bool value) =>
-      _is.ColumnValue(table.demoMode, value);
+  _is.ColumnValue<int, int> projectRetentionHours(int value) =>
+      _is.ColumnValue(table.projectRetentionHours, value);
 
-  _is.ColumnValue<int, int> demoModeRetentionHours(int value) =>
-      _is.ColumnValue(table.demoModeRetentionHours, value);
+  _is.ColumnValue<bool, bool> publicMode(bool value) =>
+      _is.ColumnValue(table.publicMode, value);
+
+  _is.ColumnValue<int, int> maxProjectLifetimeDays(int value) =>
+      _is.ColumnValue(table.maxProjectLifetimeDays, value);
+
+  _is.ColumnValue<int, int> guestMaxProjects(int value) =>
+      _is.ColumnValue(table.guestMaxProjects, value);
+
+  _is.ColumnValue<int, int> guestSnpMaxMegabytes(int value) =>
+      _is.ColumnValue(table.guestSnpMaxMegabytes, value);
+
+  _is.ColumnValue<int, int> guestMaxSnps(int value) =>
+      _is.ColumnValue(table.guestMaxSnps, value);
+
+  _is.ColumnValue<int, int> guestSnpRetentionDays(int value) =>
+      _is.ColumnValue(table.guestSnpRetentionDays, value);
+
+  _is.ColumnValue<int, int> termsVersion(int value) =>
+      _is.ColumnValue(table.termsVersion, value);
+
+  _is.ColumnValue<String, String> publicNoticeText(String value) =>
+      _is.ColumnValue(table.publicNoticeText, value);
+
+  _is.ColumnValue<String, String> imprintUrl(String value) =>
+      _is.ColumnValue(table.imprintUrl, value);
+
+  _is.ColumnValue<String, String> privacyUrl(String value) =>
+      _is.ColumnValue(table.privacyUrl, value);
+
+  _is.ColumnValue<int, int> maxConcurrentRuns(int value) =>
+      _is.ColumnValue(table.maxConcurrentRuns, value);
+
+  _is.ColumnValue<int, int> maxBwaThreads(int value) =>
+      _is.ColumnValue(table.maxBwaThreads, value);
 
   _is.ColumnValue<String, String> baseDir(String value) =>
       _is.ColumnValue(table.baseDir, value);
@@ -606,12 +820,47 @@ class SettingsUpdateTable extends _is.UpdateTable<SettingsTable> {
 class SettingsTable extends _is.Table<int?> {
   SettingsTable({super.tableRelation}) : super(tableName: 'settings') {
     updateTable = SettingsUpdateTable(this);
-    demoMode = _is.ColumnBool('demoMode', this, hasDefault: true);
-    demoModeRetentionHours = _is.ColumnInt(
-      'demoModeRetentionHours',
+    projectRetentionHours = _is.ColumnInt(
+      'projectRetentionHours',
       this,
       hasDefault: true,
     );
+    publicMode = _is.ColumnBool('publicMode', this, hasDefault: true);
+    maxProjectLifetimeDays = _is.ColumnInt(
+      'maxProjectLifetimeDays',
+      this,
+      hasDefault: true,
+    );
+    guestMaxProjects = _is.ColumnInt(
+      'guestMaxProjects',
+      this,
+      hasDefault: true,
+    );
+    guestSnpMaxMegabytes = _is.ColumnInt(
+      'guestSnpMaxMegabytes',
+      this,
+      hasDefault: true,
+    );
+    guestMaxSnps = _is.ColumnInt('guestMaxSnps', this, hasDefault: true);
+    guestSnpRetentionDays = _is.ColumnInt(
+      'guestSnpRetentionDays',
+      this,
+      hasDefault: true,
+    );
+    termsVersion = _is.ColumnInt('termsVersion', this, hasDefault: true);
+    publicNoticeText = _is.ColumnString(
+      'publicNoticeText',
+      this,
+      hasDefault: true,
+    );
+    imprintUrl = _is.ColumnString('imprintUrl', this, hasDefault: true);
+    privacyUrl = _is.ColumnString('privacyUrl', this, hasDefault: true);
+    maxConcurrentRuns = _is.ColumnInt(
+      'maxConcurrentRuns',
+      this,
+      hasDefault: true,
+    );
+    maxBwaThreads = _is.ColumnInt('maxBwaThreads', this, hasDefault: true);
     baseDir = _is.ColumnString('baseDir', this, hasDefault: true);
     projectDir = _is.ColumnString('projectDir', this, hasDefault: true);
     genomeDir = _is.ColumnString('genomeDir', this, hasDefault: true);
@@ -675,15 +924,72 @@ class SettingsTable extends _is.Table<int?> {
 
   late final SettingsUpdateTable updateTable;
 
-  late final _is.ColumnBool demoMode;
-
-  /// How long a project survives on a demo install, in hours. 168 = 7 days.
+  /// How long a guest's project survives on a public instance, in hours, and
+  /// how much each "Keep longer" adds. 48 = 2 days.
   ///
   /// ⚠️ Read when the cleanup call *fires*, not only when it is scheduled, so
   /// raising it spares projects that were already queued. Lowering it cannot
   /// pull a scheduled deletion earlier — that project keeps the deadline it was
-  /// created with. See DemoModeCleanup.
-  late final _is.ColumnInt demoModeRetentionHours;
+  /// created with. See ProjectCleanupFutureCall.
+  ///
+  /// Was `demoModeRetentionHours`, from when a separate demo mode deleted every
+  /// project; public mode replaced it.
+  late final _is.ColumnInt projectRetentionHours;
+
+  /// Public mode: an instance open to anonymous visitors, like UCSC BLAT.
+  ///
+  /// Visitors accept the entry notice and become guests with their own projects,
+  /// isolated from each other and deleted after [projectRetentionHours];
+  /// administrators still sign in through the identity provider, so it can only
+  /// be switched on once single sign-on is fully configured, with at least one
+  /// administrator address (`SettingsEndpoint.updateSettings`). Overridden in
+  /// both directions by FLUMIP_PUBLIC_MODE. See docs/public-instance.md.
+  late final _is.ColumnBool publicMode;
+
+  /// The furthest "Keep longer" can push a project's deletion, in days after it
+  /// was created. Never shorter than [projectRetentionHours].
+  late final _is.ColumnInt maxProjectLifetimeDays;
+
+  /// How many projects one guest may have at a time. Administrators and
+  /// signed-in users are not counted.
+  late final _is.ColumnInt guestMaxProjects;
+
+  /// The largest file a guest may upload as part of an SNP set, in megabytes.
+  /// Zero or less means guests cannot add SNP sets at all. They can only
+  /// upload: importing from a URL has the server fetch an address, which is
+  /// not something to offer anonymous visitors.
+  late final _is.ColumnInt guestSnpMaxMegabytes;
+
+  /// How many SNP sets one guest may have at a time. Zero or less means no
+  /// limit, as for [guestMaxProjects].
+  late final _is.ColumnInt guestMaxSnps;
+
+  /// How long a guest's SNP set is kept, in days, before it is deleted when
+  /// that day ends. Stamped into `Snp.expires` when the set is added; there
+  /// is no "Keep longer" for SNP sets.
+  late final _is.ColumnInt guestSnpRetentionDays;
+
+  /// Raise this to make every guest accept the entry notice again, for example
+  /// after changing [publicNoticeText]. Each guest records the version they
+  /// accepted (`FlumipUser.termsVersion`).
+  late final _is.ColumnInt termsVersion;
+
+  /// Replaces the terms-of-use paragraph of the entry notice. Empty uses the
+  /// default: non-commercial, academic research use only.
+  late final _is.ColumnString publicNoticeText;
+
+  /// Links shown on the entry notice and in the footer. A public site in
+  /// Germany needs both an Impressum and a privacy policy.
+  late final _is.ColumnString imprintUrl;
+
+  late final _is.ColumnString privacyUrl;
+
+  /// How many mipgen runs may go at once; any more wait in a queue. 0 means no
+  /// limit, which is how every install behaved before this existed.
+  late final _is.ColumnInt maxConcurrentRuns;
+
+  /// The most bwa threads one run may ask for. 0 means no limit.
+  late final _is.ColumnInt maxBwaThreads;
 
   late final _is.ColumnString baseDir;
 
@@ -742,8 +1048,19 @@ class SettingsTable extends _is.Table<int?> {
   @override
   List<_is.Column> get columns => [
     id,
-    demoMode,
-    demoModeRetentionHours,
+    projectRetentionHours,
+    publicMode,
+    maxProjectLifetimeDays,
+    guestMaxProjects,
+    guestSnpMaxMegabytes,
+    guestMaxSnps,
+    guestSnpRetentionDays,
+    termsVersion,
+    publicNoticeText,
+    imprintUrl,
+    privacyUrl,
+    maxConcurrentRuns,
+    maxBwaThreads,
     baseDir,
     projectDir,
     genomeDir,
@@ -848,6 +1165,69 @@ class SettingsRepository {
       transaction: transaction,
       lockMode: lockMode,
       lockBehavior: lockBehavior,
+    );
+  }
+
+  /// Emits [Settings]s matching the given query parameters every time the
+  /// source tables are modified.
+  ///
+  /// Use [where] to specify which items to include in the return value.
+  /// If none is specified, all items will be returned.
+  ///
+  /// To specify the order of the items use [orderBy] or [orderByList]
+  /// when sorting by multiple columns.
+  ///
+  /// The maximum number of items can be set by [limit]. If no limit is set,
+  /// all items matching the query will be returned.
+  ///
+  /// [offset] defines how many items to skip, after which [limit] (or all)
+  /// items are read from the database.
+  ///
+  /// Use [throttle] to specify the minimum interval between queries. It can
+  /// also be set to `null`, in which case the stream will only be throttled
+  /// when its subscription is paused.
+  ///
+  /// Source tables are collected from the queried table, [where], [orderBy],
+  /// [orderByList], and the [include] graph. [alsoTriggerOnTables] is added
+  /// to that set. Pass [Table] instances such as `Settings.t`.
+  ///
+  /// Raw [Expression] SQL is not inspected. Tables referenced only in raw
+  /// SQL must be passed via [alsoTriggerOnTables].
+  ///
+  /// The stream always reads committed state and never joins an ambient
+  /// [Transaction]. Emissions for a write fire after that write commits.
+  ///
+  /// Currently only supported on SQLite. Calling this method on PostgreSQL
+  /// throws an [UnsupportedError].
+  ///
+  /// ```dart
+  /// var subscription = Persons.db.watch(
+  ///   session,
+  ///   where: (t) => t.lastName.equals('Jones'),
+  ///   orderBy: (t) => t.firstName,
+  ///   limit: 100,
+  /// ).listen((persons) {
+  ///   // Handle the latest matching rows.
+  /// });
+  /// ```
+  _ida.Stream<List<Settings>> watch(
+    _is.DatabaseSession session, {
+    _is.WhereExpressionBuilder<SettingsTable>? where,
+    int? limit,
+    int? offset,
+    _is.OrderByBuilder<SettingsTable>? orderBy,
+    _is.OrderByListBuilder<SettingsTable>? orderByList,
+    Duration? throttle = const Duration(milliseconds: 30),
+    Iterable<_is.Table>? alsoTriggerOnTables,
+  }) {
+    return session.db.watch<Settings>(
+      where: where?.call(Settings.t),
+      orderBy: orderBy?.call(Settings.t),
+      orderByList: orderByList?.call(Settings.t),
+      limit: limit,
+      offset: offset,
+      throttle: throttle,
+      alsoTriggerOnTables: alsoTriggerOnTables,
     );
   }
 

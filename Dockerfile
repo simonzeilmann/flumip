@@ -35,7 +35,7 @@ ARG APP_SOURCE=app-from-source
 FROM debian:trixie AS build
 
 # Keep in step with flutter-version in .github/workflows/*.yml.
-ARG FLUTTER_VERSION=3.47.5
+ARG FLUTTER_VERSION=3.50.0
 
 # build-essential: Serverpod 4 pulls in sqlite3, whose native build hook may
 # compile C. The rest is what the Flutter tool itself needs.
@@ -72,7 +72,7 @@ ARG APP_VERSION=
 ARG SITE_TITLE=FLUMIP
 RUN version="${APP_VERSION:-$(grep '^version:' flumip_flutter/pubspec.yaml | awk '{print $2}')}" \
  && cd flumip_flutter \
- && flutter build web --release --wasm \
+ && flutter build web --release --wasm --no-web-resources-cdn \
       --dart-define=APP_VERSION="$version" \
       --dart-define=SITE_TITLE="$SITE_TITLE" \
       --output ../flumip_server/web/app

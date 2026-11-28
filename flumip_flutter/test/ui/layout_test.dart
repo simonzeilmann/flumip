@@ -1,5 +1,5 @@
 import 'package:flumip_flutter/ui/layout.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The regression test for the complaint that started this work: on a wide
@@ -64,7 +64,6 @@ void main() {
     ) async {
       // A form is not a table: two field columns, not three data columns.
       expect(ContentWidth.form, lessThan(ContentWidth.content));
-      expect(ContentWidth.content, lessThan(ContentWidth.wide));
     });
 
     testWidgets('an Expanded child still resolves inside the cap', (

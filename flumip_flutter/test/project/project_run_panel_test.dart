@@ -2,7 +2,7 @@ import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/project/mipgen_progress.dart';
 import 'package:flumip_flutter/project/project_run_panel.dart';
 import 'package:flumip_flutter/ui/theme.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 /// The right-hand column of an expanded project tile.
@@ -280,5 +280,44 @@ void main() {
       expect(find.text('MIPs result'), findsNothing);
       expect(find.text('Download'), findsNothing);
     });
+
+    testWidgets('a failure can be run again', (tester) async {
+      // The server's own message says to generate again, and allows it; the
+      // panel used to offer no button for that.
+      final calls = await pumpPanel(
+        tester,
+        done(error: 'mipgen exited with 1'),
+      );
+
+      await tester.tap(find.text('Generate MIPs'));
+      expect(calls.pressed, ['generate']);
+    });
+
+    testWidgets(
+      '⚠️ a run that died before any progress shows its error, not the '
+      'start step alone',
+      (tester) async {
+        // The deployed hg38 KAT2B/ANKRD11/FLT4 run: an error and no
+        // `completedIn`. It used to render exactly like a project whose design
+        // had never been started.
+        await pumpPanel(
+          tester,
+          projectFixture(
+            genes: ['KAT2B'],
+            genome: 3,
+            bedFileCreated: true,
+            error: 'MIP generation failed: No space left on device',
+          ),
+        );
+
+        expect(
+          find.text(
+            'The design failed: MIP generation failed: No space left on device',
+          ),
+          findsOneWidget,
+        );
+        expect(find.text('Generate MIPs'), findsOneWidget);
+      },
+    );
   });
 }

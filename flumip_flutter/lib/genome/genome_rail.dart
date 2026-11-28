@@ -1,5 +1,5 @@
 import 'package:flumip_client/flumip_client.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 
 import '../format.dart';
 import '../ui/error_banner.dart';
@@ -36,6 +36,7 @@ class GenomeRail extends StatelessWidget {
     this.loadingCategory,
     this.error,
     this.onDismissError,
+    this.canManage = true,
   });
 
   final List<String> categories;
@@ -53,6 +54,10 @@ class GenomeRail extends StatelessWidget {
 
   final VoidCallback onCollectGenomes;
   final VoidCallback onCollectCustomSnps;
+
+  /// Whether the library actions are offered. False for a guest on a public
+  /// instance, whom the server refuses them anyway.
+  final bool canManage;
 
   /// Set while a category's genomes are on their way.
   final String? loadingCategory;
@@ -75,39 +80,48 @@ class GenomeRail extends StatelessWidget {
           ),
         const Divider(height: 1),
         Expanded(child: _list(context)),
+        if (canManage) ...[
+          const Divider(height: 1),
+          Padding(
+            padding: const EdgeInsets.all(12),
+            // Outlined, not filled: scanning walks the whole genome tree with a
+            // recursive size count — hundreds of gigabytes of stat calls on a
+            // real install — so it is offered plainly but not urged. It was
+            // behind the menu, where nobody found it.
+            child: OutlinedButton.icon(
+              onPressed: onCollectGenomes,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Scan for new genomes'),
+            ),
+          ),
+        ],
       ],
     );
   }
 
   Widget _header(BuildContext context) {
     return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+      padding: const EdgeInsets.fromLTRB(20, 12, 8, 12),
       child: Row(
         children: [
           Expanded(child: Text('Genomes', style: context.text.titleMedium)),
-          // Both actions are library-wide maintenance rather than anything to do
-          // with the selected genome, so they belong here rather than as buttons
-          // over the whole tab. A menu also suits what they cost: collecting
-          // genomes walks the entire genome tree with a recursive size count,
-          // which is hundreds of gigabytes of stat calls on a real install.
-          PopupMenuButton<_LibraryAction>(
-            icon: const Icon(Icons.more_vert),
-            tooltip: 'Library actions',
-            onSelected: (action) => switch (action) {
-              _LibraryAction.collectGenomes => onCollectGenomes(),
-              _LibraryAction.collectSnps => onCollectCustomSnps(),
-            },
-            itemBuilder: (context) => const [
-              PopupMenuItem(
-                value: _LibraryAction.collectGenomes,
-                child: Text('Scan for new genomes'),
-              ),
-              PopupMenuItem(
-                value: _LibraryAction.collectSnps,
-                child: Text('Recheck custom SNP sets'),
-              ),
-            ],
-          ),
+          // The rarer of the two library-wide actions. It acts on every genome's
+          // custom sets, not the selected one's, so it stays here rather than in
+          // the SNP card.
+          if (canManage)
+            PopupMenuButton<_LibraryAction>(
+              icon: const Icon(Icons.more_vert),
+              tooltip: 'Library actions',
+              onSelected: (action) => switch (action) {
+                _LibraryAction.collectSnps => onCollectCustomSnps(),
+              },
+              itemBuilder: (context) => const [
+                PopupMenuItem(
+                  value: _LibraryAction.collectSnps,
+                  child: Text('Recheck custom SNP sets'),
+                ),
+              ],
+            ),
         ],
       ),
     );
@@ -118,8 +132,10 @@ class GenomeRail extends StatelessWidget {
       return Padding(
         padding: const EdgeInsets.all(16),
         child: Text(
-          'No genomes yet. Use "Scan for new genomes" once the files are in '
-          'place.',
+          canManage
+              ? 'No genomes yet. Use "Scan for new genomes" below once the '
+                    'files are in place.'
+              : 'No genomes yet.',
           style: context.text.bodySmall?.copyWith(
             color: context.colours.onSurfaceVariant,
           ),
@@ -129,7 +145,7 @@ class GenomeRail extends StatelessWidget {
 
     final rows = _rows();
     return ListView.builder(
-      padding: const EdgeInsets.symmetric(vertical: 4),
+      padding: const EdgeInsets.symmetric(vertical: 8),
       itemCount: rows.length,
       itemBuilder: (context, i) => rows[i].build(context, this),
     );
@@ -138,8 +154,8 @@ class GenomeRail extends StatelessWidget {
   /// Flattens categories and the open category's genomes into one list.
   List<_Row> _rows() {
     final rows = <_Row>[];
-    for (final category in categories) {
-      rows.add(_CategoryRow(category));
+    for (final (i, category) in categories.indexed) {
+      rows.add(_CategoryRow(category, first: i == 0));
       if (category != expandedCategory) continue;
 
       if (loadingCategory == category) {
@@ -154,7 +170,11 @@ class GenomeRail extends StatelessWidget {
   }
 }
 
-enum _LibraryAction { collectGenomes, collectSnps }
+enum _LibraryAction { collectSnps }
+
+/// Keeps a row's hover and selection shape off the card's edge.
+Widget _inset(Widget row) =>
+    Padding(padding: const EdgeInsets.symmetric(horizontal: 8), child: row);
 
 sealed class _Row {
   const _Row();
@@ -163,35 +183,80 @@ sealed class _Row {
 }
 
 class _CategoryRow extends _Row {
-  const _CategoryRow(this.category);
+  const _CategoryRow(this.category, {required this.first});
 
   final String category;
+
+  /// The first category has the header's divider above it already.
+  final bool first;
 
   @override
   Widget build(BuildContext context, GenomeRail rail) {
     final open = rail.expandedCategory == category;
-    return ListTile(
-      dense: true,
-      title: Text(category, style: context.text.titleSmall),
-      // The chevron is the only affordance here, so it stays where the
-      // decorative per-row icons went.
-      trailing: AnimatedRotation(
-        turns: open ? 0.25 : 0,
-        duration: const Duration(milliseconds: 150),
-        child: const Icon(Icons.chevron_right, size: 20),
-      ),
-      onTap: () => rail.onCategoryToggled(open ? null : category),
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // A hairline above each category, so an open one's genomes read as
+        // belonging to it rather than running into the next category.
+        if (!first)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 4),
+            child: Divider(height: 1, indent: 16, endIndent: 16),
+          ),
+        _inset(
+          ListTile(
+            dense: true,
+            shape: const StadiumBorder(),
+            // Bold, against the genomes' regular weight: the two levels were
+            // both medium-weight text a few pixels apart and hard to tell apart.
+            title: Text(
+              category,
+              style: context.text.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            // The chevron is the only affordance here, so it stays where the
+            // decorative per-row icons went.
+            trailing: AnimatedRotation(
+              turns: open ? 0.25 : 0,
+              duration: const Duration(milliseconds: 150),
+              child: const Icon(Icons.chevron_right, size: 20),
+            ),
+            onTap: () => rail.onCategoryToggled(open ? null : category),
+          ),
+        ),
+      ],
     );
   }
 }
+
+/// Hangs a row under its category on a vertical guide line, like a tree.
+///
+/// Each row draws its own segment, and the segments of consecutive rows meet,
+/// so the line runs the length of the open category without a wrapping widget
+/// that would break the flat list.
+Widget _child(BuildContext context, Widget row) => Padding(
+  padding: const EdgeInsets.only(left: 24, right: 8),
+  child: DecoratedBox(
+    decoration: BoxDecoration(
+      border: Border(
+        left: BorderSide(color: context.colours.outlineVariant, width: 2),
+      ),
+    ),
+    child: Padding(padding: const EdgeInsets.only(left: 8), child: row),
+  ),
+);
 
 class _LoadingRow extends _Row {
   const _LoadingRow();
 
   @override
-  Widget build(BuildContext context, GenomeRail rail) => const Padding(
-    padding: EdgeInsets.fromLTRB(32, 8, 16, 8),
-    child: LinearProgressIndicator(minHeight: 2),
+  Widget build(BuildContext context, GenomeRail rail) => _child(
+    context,
+    const Padding(
+      padding: EdgeInsets.fromLTRB(12, 14, 8, 14),
+      child: LinearProgressIndicator(minHeight: 2),
+    ),
   );
 }
 
@@ -199,12 +264,15 @@ class _EmptyRow extends _Row {
   const _EmptyRow();
 
   @override
-  Widget build(BuildContext context, GenomeRail rail) => Padding(
-    padding: const EdgeInsets.fromLTRB(32, 8, 16, 12),
-    child: Text(
-      'No genomes in this category.',
-      style: context.text.bodySmall?.copyWith(
-        color: context.colours.onSurfaceVariant,
+  Widget build(BuildContext context, GenomeRail rail) => _child(
+    context,
+    Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      child: Text(
+        'No genomes in this category.',
+        style: context.text.bodySmall?.copyWith(
+          color: context.colours.onSurfaceVariant,
+        ),
       ),
     ),
   );
@@ -218,28 +286,35 @@ class _GenomeRow extends _Row {
   @override
   Widget build(BuildContext context, GenomeRail rail) {
     final selected = genome.id == rail.selectedGenomeId;
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.only(left: 32, right: 12),
-      title: Text(
-        genome.name,
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: context.text.bodyMedium,
-      ),
-      // The description used to be here, ellipsised inside a 260px column where
-      // it was truncated to nothing useful. It belongs in the detail pane, which
-      // now has room for it.
-      subtitle: Text(
-        formatBytes(genome.size),
-        style: context.text.bodySmall?.copyWith(
-          color: context.colours.onSurfaceVariant,
+    return _child(
+      context,
+      ListTile(
+        dense: true,
+        // A rounded indicator inset from the card's edge, as in a navigation
+        // drawer. It was a square bar the full width of the rail, which no other
+        // selection in the app looks like.
+        shape: const StadiumBorder(),
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        title: Text(
+          genome.name,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: context.text.bodyMedium,
         ),
+        // The description used to be here, ellipsised inside a 260px column where
+        // it was truncated to nothing useful. It belongs in the detail pane, which
+        // now has room for it.
+        subtitle: Text(
+          formatBytes(genome.size),
+          style: context.text.bodySmall?.copyWith(
+            color: context.colours.onSurfaceVariant,
+          ),
+        ),
+        selected: selected,
+        selectedTileColor: context.colours.secondaryContainer,
+        selectedColor: context.colours.onSecondaryContainer,
+        onTap: () => rail.onGenomeSelected(genome),
       ),
-      selected: selected,
-      selectedTileColor: context.colours.secondaryContainer,
-      selectedColor: context.colours.onSecondaryContainer,
-      onTap: () => rail.onGenomeSelected(genome),
     );
   }
 }

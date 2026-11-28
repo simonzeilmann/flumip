@@ -49,6 +49,7 @@ class SettingsController extends ChangeNotifier {
     required this._sendTestMail,
     required this._signOut,
     this._auth,
+    this._loadUsage,
   }) {
     // ⚠️ Asked again whenever sign-in state changes, not just once.
     //
@@ -76,6 +77,9 @@ class SettingsController extends ChangeNotifier {
   final void Function() _signOut;
   final Listenable? _auth;
 
+  /// The usage overview, or null where nothing provides one (most tests).
+  final Future<UsageStatsDto> Function(String password)? _loadUsage;
+
   /// ⚠️ Created once and never rebuilt — every warning on [SettingsForm] depends
   /// on that, and all three of them fail *silently*.
   final form = SettingsForm();
@@ -88,11 +92,18 @@ class SettingsController extends ChangeNotifier {
   bool _passwordIsDefault = false;
   String? _errorMessage;
   bool _disposed = false;
+  UsageStatsDto? _usage;
+  String? _usageError;
+  bool _usageLoading = false;
 
   final _messages = StreamController<String>.broadcast();
 
   Settings? get settings => _settings;
   AuthAdminStatusDto? get authStatus => _authStatus;
+
+  /// Whether the caller came in as a signed-in administrator rather than with
+  /// the settings password — the only way public mode can be switched on.
+  bool get signedInAsAdmin => _access?.isAdmin ?? false;
   bool get smtpPasswordConfigured => _smtpConfigured;
 
   /// Whether the settings password is still the shipped `changeme`.
@@ -102,6 +113,17 @@ class SettingsController extends ChangeNotifier {
   /// that only a hash is stored, this is what replaces that.
   bool get settingsPasswordIsDefault => _passwordIsDefault;
   String? get errorMessage => _errorMessage;
+
+  /// Counts and disk space for the overview, null until the first answer.
+  UsageStatsDto? get usage => _usage;
+
+  /// Why the overview could not be loaded. Shown inside the overview only:
+  /// the rest of the tab works without it.
+  String? get usageError => _usageError;
+  bool get usageLoading => _usageLoading;
+
+  /// Whether this tab shows the overview at all.
+  bool get hasUsage => _loadUsage != null;
 
   /// One-off reports — the tab turns these into snack bars.
   Stream<String> get messages => _messages.stream;
@@ -152,6 +174,9 @@ class SettingsController extends ChangeNotifier {
       await _refreshAuthStatus();
       await _refreshSmtpPasswordStatus();
       await _refreshSettingsPasswordStatus();
+      // Last: `df` on a slow mount can take seconds, and nothing above should
+      // wait for it.
+      await refreshUsage();
     } catch (e) {
       // ⚠️ `describeError`, never `'$e'`. A typed Serverpod exception stringifies
       // as `ArgumentException(message: …)` — the class name, the wrapper and the
@@ -272,6 +297,24 @@ class SettingsController extends ChangeNotifier {
     _notify();
   }
 
+  /// Re-reads the usage overview. The previous numbers stay on screen while
+  /// it runs, so the refresh button does not make the panel jump.
+  Future<void> refreshUsage() async {
+    final load = _loadUsage;
+    if (load == null || _usageLoading) return;
+    _usageLoading = true;
+    _notify();
+    try {
+      _usage = await load(form.password.text);
+      _usageError = null;
+    } catch (e) {
+      _usageError = describeError(e);
+    } finally {
+      _usageLoading = false;
+      _notify();
+    }
+  }
+
   Future<void> _refreshSmtpPasswordStatus() async {
     try {
       _smtpConfigured = await _smtpPasswordConfigured(form.password.text);
@@ -302,6 +345,8 @@ class SettingsController extends ChangeNotifier {
     _access = null;
     _settings = null;
     _errorMessage = null;
+    _usage = null;
+    _usageError = null;
     _notify();
     loadAccess();
   }

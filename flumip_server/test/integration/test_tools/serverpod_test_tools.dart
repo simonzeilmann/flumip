@@ -23,12 +23,15 @@ import 'package:flumip_server/src/generated/flumip_user_dto.dart' as _ipn4uvlw;
 import 'package:flumip_server/src/generated/future_calls.dart' as _i9339m0o;
 import 'package:flumip_server/src/generated/genome.dart' as _i2jfp72f;
 import 'package:flumip_server/src/generated/project.dart' as _idblq1ye;
+import 'package:flumip_server/src/generated/project_draft_dto.dart'
+    as _ix7q5lqe;
 import 'package:flumip_server/src/generated/project_file_dto.dart' as _iaw3nq06;
 import 'package:flumip_server/src/generated/project_options.dart' as _i83mfwb1;
 import 'package:flumip_server/src/generated/search_hit_dto.dart' as _ih1e1b1z;
 import 'package:flumip_server/src/generated/settings.dart' as _iycfx74a;
 import 'package:flumip_server/src/generated/snp.dart' as _icqkl7md;
 import 'package:flumip_server/src/generated/snp_usage_dto.dart' as _ivyy2rnq;
+import 'package:flumip_server/src/generated/usage_stats_dto.dart' as _irjgmug8;
 import 'package:flumip_server/src/generated/user_settings_dto.dart'
     as _i1xn1s97;
 import 'package:serverpod/serverpod.dart' as _is;
@@ -55,6 +58,9 @@ export 'package:serverpod_test/serverpod_test_public_exports.dart';
 /// [applyMigrations] Whether pending migrations should be applied when starting Serverpod. Defaults to `true`
 ///
 /// [enableSessionLogging] Whether session logging should be enabled. Defaults to `false`
+///
+/// [ephemeralDatabase] Whether this group gets its own empty database, created when the group starts and dropped when it finishes. Defaults to `true`.
+/// Set this to `false` to use the database configured for [runMode], including a previously seeded database. [configOverride] can still replace that database. The configured database is not created or dropped, so groups that share it cannot run in parallel. [rollbackDatabase] still controls whether writes inside the group are rolled back.
 ///
 /// [rollbackDatabase] Options for when to rollback the database during the test lifecycle.
 /// By default `withServerpod` does all database operations inside a transaction that is rolled back after each `test` case.
@@ -125,6 +131,7 @@ void withServerpod(
   _is.ServerpodConfig Function(_is.ServerpodConfig)? configOverride,
   _is.DatabaseInterceptor? databaseInterceptor,
   bool? enableSessionLogging,
+  bool? ephemeralDatabase,
   _is.ExperimentalFeatures? experimentalFeatures,
   _ist.RollbackDatabase? rollbackDatabase,
   String? runMode,
@@ -143,6 +150,7 @@ void withServerpod(
       serializationManager: Protocol(),
       runMode: runMode,
       applyMigrations: applyMigrations,
+      ephemeralDatabase: ephemeralDatabase,
       isDatabaseEnabled: true,
       serverpodLoggingMode: serverpodLoggingMode,
       testServerOutputMode: testServerOutputMode,
@@ -206,9 +214,9 @@ class _FutureCalls {
 
   late final checkMipgenProgress = _CheckMipgenProgressFutureCall();
 
-  late final demoModeCleanup = _DemoModeCleanupFutureCall();
-
   late final importSnp = _ImportSnpFutureCall();
+
+  late final projectCleanup = _ProjectCleanupFutureCall();
 }
 
 class _AuthEndpoint {
@@ -1129,6 +1137,37 @@ class _ProjectEndpoint {
     });
   }
 
+  _ida.Future<_idblq1ye.Project> createConfiguredProject(
+    _ist.TestSessionBuilder sessionBuilder,
+    _ix7q5lqe.ProjectDraftDto draft,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'project',
+            method: 'createConfiguredProject',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'project',
+          methodName: 'createConfiguredProject',
+          parameters: _ist.testObjectToJson({'draft': draft}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<_idblq1ye.Project>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
   _ida.Future<void> deleteProject(
     _ist.TestSessionBuilder sessionBuilder,
     int id,
@@ -1153,6 +1192,162 @@ class _ProjectEndpoint {
                   _localCallContext.arguments,
                 )
                 as _ida.Future<void>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
+  _ida.Future<_idblq1ye.Project> extendProject(
+    _ist.TestSessionBuilder sessionBuilder,
+    int id,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'project',
+            method: 'extendProject',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'project',
+          methodName: 'extendProject',
+          parameters: _ist.testObjectToJson({'id': id}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<_idblq1ye.Project>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
+  _ida.Future<_idblq1ye.Project> setKeptIndefinitely(
+    _ist.TestSessionBuilder sessionBuilder,
+    int id,
+    bool kept,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'project',
+            method: 'setKeptIndefinitely',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'project',
+          methodName: 'setKeptIndefinitely',
+          parameters: _ist.testObjectToJson({'id': id, 'kept': kept}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<_idblq1ye.Project>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
+  _ida.Future<String> getShareToken(
+    _ist.TestSessionBuilder sessionBuilder,
+    int id,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'project',
+            method: 'getShareToken',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'project',
+          methodName: 'getShareToken',
+          parameters: _ist.testObjectToJson({'id': id}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<String>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
+  _ida.Future<String> resetShareToken(
+    _ist.TestSessionBuilder sessionBuilder,
+    int id,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'project',
+            method: 'resetShareToken',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'project',
+          methodName: 'resetShareToken',
+          parameters: _ist.testObjectToJson({'id': id}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<String>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
+  _ida.Future<_idblq1ye.Project> redeemShareToken(
+    _ist.TestSessionBuilder sessionBuilder,
+    String token,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'project',
+            method: 'redeemShareToken',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'project',
+          methodName: 'redeemShareToken',
+          parameters: _ist.testObjectToJson({'token': token}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<_idblq1ye.Project>);
         return _localReturnValue;
       } finally {
         await _localUniqueSession.close();
@@ -1911,6 +2106,37 @@ class _SettingsEndpoint {
     });
   }
 
+  _ida.Future<_irjgmug8.UsageStatsDto> getUsageStats(
+    _ist.TestSessionBuilder sessionBuilder,
+    String? password,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'settings',
+            method: 'getUsageStats',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'settings',
+          methodName: 'getUsageStats',
+          parameters: _ist.testObjectToJson({'password': password}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<_irjgmug8.UsageStatsDto>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
   _ida.Future<void> sendTestMail(
     _ist.TestSessionBuilder sessionBuilder,
     String? password,
@@ -2402,24 +2628,6 @@ class _CheckMipgenProgressFutureCall {
   }
 }
 
-class _DemoModeCleanupFutureCall {
-  Future<void> run(
-    _ist.TestSessionBuilder sessionBuilder,
-    _idblq1ye.Project object,
-  ) async {
-    var _localUniqueSession =
-        (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild();
-    try {
-      await _i9339m0o.DemoModeCleanupRunFutureCall().invoke(
-        _localUniqueSession,
-        object,
-      );
-    } finally {
-      await _localUniqueSession.close();
-    }
-  }
-}
-
 class _ImportSnpFutureCall {
   Future<void> run(
     _ist.TestSessionBuilder sessionBuilder,
@@ -2429,6 +2637,24 @@ class _ImportSnpFutureCall {
         (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild();
     try {
       await _i9339m0o.ImportSnpRunFutureCall().invoke(
+        _localUniqueSession,
+        object,
+      );
+    } finally {
+      await _localUniqueSession.close();
+    }
+  }
+}
+
+class _ProjectCleanupFutureCall {
+  Future<void> run(
+    _ist.TestSessionBuilder sessionBuilder,
+    _idblq1ye.Project object,
+  ) async {
+    var _localUniqueSession =
+        (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild();
+    try {
+      await _i9339m0o.ProjectCleanupRunFutureCall().invoke(
         _localUniqueSession,
         object,
       );

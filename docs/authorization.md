@@ -25,6 +25,14 @@ is true:
 Otherwise the project does not appear in their list, and opening it directly
 fails with *"You do not have access to this project"*.
 
+On a [public instance](public-instance.md) the rule has two differences. Guests
+are owners like anyone else, so each sees only their own projects. And rule 3
+does not apply: **an unowned project is visible to administrators only**.
+
+Anyone who opens a project's **share link** gets it in their own list and from
+then on has the same access as its owner. **Reset link** on the project
+withdraws that from everybody who used the old link.
+
 There is no read-only middle ground. If you can see a project you can change it,
 including deleting it and running mipgen on it. Anything more granular is not
 built.
@@ -168,6 +176,21 @@ to everyone: it stays private, and only administrators can reach it. Nothing
 predates this rule, so there was no existing work to keep visible.
 
 With sign-in off, as everywhere else, everybody can see and change everything.
+
+## The genome library
+
+Genomes belong to the server, not to anybody, and everyone designs against the
+same ones. So the rule is about what a change does to everybody else:
+
+- **Any signed-in user can add to the library**: scan for genomes that have been
+  put on the server, re-check the SNP sets, and build the index a genome needs.
+- **Only administrators can take from it**: delete a genome's index, or switch a
+  genome off (or back on). Deleting an index stops every design on that genome
+  until it has been rebuilt, which takes hours.
+
+Everyone else sees the Active switch but cannot move it, and is not offered
+**Delete index**. With sign-in off there are no administrators and nothing is
+restricted.
 
 ## Administrators
 

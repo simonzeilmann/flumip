@@ -1,9 +1,9 @@
 import 'package:flumip_client/flumip_client.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
-import '../ui/form_section.dart';
 import '../ui/responsive_row.dart';
+import '../ui/theme.dart';
 import 'project_options_form.dart';
 
 /// The MIP design parameters, grouped by what they do rather than by which
@@ -14,6 +14,12 @@ import 'project_options_form.dart';
 /// a switch row is about 8px shorter than a field, so nothing lined up across the
 /// columns. Switches are now `SwitchListTile`s in their own section, away from
 /// the number fields.
+///
+/// ⚠️ **Groups, not cards.** This opens *inside* the "MIP design options" card,
+/// under its switch. It used to be three `FormSection` cards of its own, so
+/// turning the switch on grew three new boxes below the one you had clicked,
+/// and the switch looked unrelated to what it had shown. Each group is now a
+/// heading over its fields, separated by a divider.
 ///
 /// Writes straight into [form] and calls [onChanged] for the values that are not
 /// controllers — the switches and the score method — because those need a
@@ -33,7 +39,7 @@ class ProjectOptionsFields extends StatelessWidget {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     spacing: 20,
     children: [
-      FormSection(
+      _Group(
         title: 'Capture and arms',
         children: [
           ResponsiveRow(
@@ -86,7 +92,7 @@ class ProjectOptionsFields extends StatelessWidget {
           ),
         ],
       ),
-      FormSection(
+      _Group(
         title: 'Tiling',
         children: [
           ResponsiveRow(
@@ -126,7 +132,7 @@ class ProjectOptionsFields extends StatelessWidget {
           ),
         ],
       ),
-      FormSection(
+      _Group(
         title: 'Scoring',
         children: [
           DropdownButtonFormField<ScoreMethod>(
@@ -203,4 +209,29 @@ class ProjectOptionsFields extends StatelessWidget {
           onChanged();
         },
       );
+}
+
+/// One group of options inside the options card: a divider, a heading, and the
+/// fields with the same 16px rhythm a `FormSection` uses.
+class _Group extends StatelessWidget {
+  const _Group({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 16,
+    children: [
+      const Divider(),
+      Text(
+        title,
+        style: context.text.titleSmall?.copyWith(
+          color: context.colours.primary,
+        ),
+      ),
+      ...children,
+    ],
+  );
 }

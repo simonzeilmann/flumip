@@ -10,6 +10,7 @@
 // ignore_for_file: invalid_use_of_internal_member
 
 // ignore_for_file: no_leading_underscores_for_library_prefixes
+import 'dart:async' as _ida;
 import 'package:serverpod/serverpod.dart' as _is;
 import 'snp_import_status.dart' as _iq9n7xnd;
 
@@ -49,6 +50,7 @@ abstract class Snp implements _is.TableRow<int?>, _is.ProtocolSerialization {
     int? totalBytes,
     this.statusUpdated,
     DateTime? created,
+    this.expires,
   }) : description = description ?? '',
        private = private ?? false,
        size = size ?? 0,
@@ -79,6 +81,7 @@ abstract class Snp implements _is.TableRow<int?>, _is.ProtocolSerialization {
     int? totalBytes,
     DateTime? statusUpdated,
     DateTime? created,
+    DateTime? expires,
   }) = _SnpImpl;
 
   factory Snp.fromJson(Map<String, dynamic> jsonSerialization) {
@@ -116,6 +119,9 @@ abstract class Snp implements _is.TableRow<int?>, _is.ProtocolSerialization {
       created: jsonSerialization['created'] == null
           ? null
           : _is.DateTimeJsonExtension.fromJson(jsonSerialization['created']),
+      expires: jsonSerialization['expires'] == null
+          ? null
+          : _is.DateTimeJsonExtension.fromJson(jsonSerialization['expires']),
     );
   }
 
@@ -193,6 +199,16 @@ abstract class Snp implements _is.TableRow<int?>, _is.ProtocolSerialization {
 
   DateTime created;
 
+  /// When this set is deleted automatically, or null if it is not.
+  ///
+  /// Set only on a guest's set, when it is added on a public instance, from
+  /// `Settings.guestSnpRetentionDays`; `SnpService.deleteExpired` removes it
+  /// once the time has passed, whether or not public mode is still on. Also
+  /// what marks a set as a guest's after the guest's identity is cleaned up and
+  /// [owner] goes null, and what makes the upload route apply the guest size
+  /// limit.
+  DateTime? expires;
+
   @override
   _is.Table<int?> get table => t;
 
@@ -217,8 +233,9 @@ abstract class Snp implements _is.TableRow<int?>, _is.ProtocolSerialization {
     String? sourceTbiUrl,
     int? bytesDownloaded,
     int? totalBytes,
-    DateTime? statusUpdated,
+    DateTime? statusUpdated = const _is.$UndefinedDateTime(),
     DateTime? created,
+    DateTime? expires = const _is.$UndefinedDateTime(),
   });
   @override
   Map<String, dynamic> toJson() {
@@ -243,6 +260,7 @@ abstract class Snp implements _is.TableRow<int?>, _is.ProtocolSerialization {
       'totalBytes': totalBytes,
       if (statusUpdated != null) 'statusUpdated': statusUpdated?.toJson(),
       'created': created.toJson(),
+      if (expires != null) 'expires': expires?.toJson(),
     };
   }
 
@@ -269,6 +287,7 @@ abstract class Snp implements _is.TableRow<int?>, _is.ProtocolSerialization {
       'totalBytes': totalBytes,
       if (statusUpdated != null) 'statusUpdated': statusUpdated?.toJson(),
       'created': created.toJson(),
+      if (expires != null) 'expires': expires?.toJson(),
     };
   }
 
@@ -323,6 +342,7 @@ class _SnpImpl extends Snp {
     int? totalBytes,
     DateTime? statusUpdated,
     DateTime? created,
+    DateTime? expires,
   }) : super._(
          id: id,
          name: name,
@@ -343,6 +363,7 @@ class _SnpImpl extends Snp {
          totalBytes: totalBytes,
          statusUpdated: statusUpdated,
          created: created,
+         expires: expires,
        );
 
   /// Returns a shallow copy of this [Snp]
@@ -367,8 +388,9 @@ class _SnpImpl extends Snp {
     Object? sourceTbiUrl = _Undefined,
     int? bytesDownloaded,
     int? totalBytes,
-    Object? statusUpdated = _Undefined,
+    DateTime? statusUpdated = const _is.$UndefinedDateTime(),
     DateTime? created,
+    DateTime? expires = const _is.$UndefinedDateTime(),
   }) {
     return Snp(
       id: id is int? ? id : this.id,
@@ -388,10 +410,11 @@ class _SnpImpl extends Snp {
       sourceTbiUrl: sourceTbiUrl is String? ? sourceTbiUrl : this.sourceTbiUrl,
       bytesDownloaded: bytesDownloaded ?? this.bytesDownloaded,
       totalBytes: totalBytes ?? this.totalBytes,
-      statusUpdated: statusUpdated is DateTime?
-          ? statusUpdated
-          : this.statusUpdated,
+      statusUpdated: statusUpdated is _is.UndefinedSentinel
+          ? this.statusUpdated
+          : statusUpdated,
       created: created ?? this.created,
+      expires: expires is _is.UndefinedSentinel ? this.expires : expires,
     );
   }
 }
@@ -453,6 +476,9 @@ class SnpUpdateTable extends _is.UpdateTable<SnpTable> {
 
   _is.ColumnValue<DateTime, DateTime> created(DateTime value) =>
       _is.ColumnValue(table.created, value);
+
+  _is.ColumnValue<DateTime, DateTime> expires(DateTime? value) =>
+      _is.ColumnValue(table.expires, value);
 }
 
 class SnpTable extends _is.Table<int?> {
@@ -481,6 +507,7 @@ class SnpTable extends _is.Table<int?> {
     totalBytes = _is.ColumnInt('totalBytes', this, hasDefault: true);
     statusUpdated = _is.ColumnDateTime('statusUpdated', this);
     created = _is.ColumnDateTime('created', this, hasDefault: true);
+    expires = _is.ColumnDateTime('expires', this);
   }
 
   late final SnpUpdateTable updateTable;
@@ -552,6 +579,16 @@ class SnpTable extends _is.Table<int?> {
 
   late final _is.ColumnDateTime created;
 
+  /// When this set is deleted automatically, or null if it is not.
+  ///
+  /// Set only on a guest's set, when it is added on a public instance, from
+  /// `Settings.guestSnpRetentionDays`; `SnpService.deleteExpired` removes it
+  /// once the time has passed, whether or not public mode is still on. Also
+  /// what marks a set as a guest's after the guest's identity is cleaned up and
+  /// [owner] goes null, and what makes the upload route apply the guest size
+  /// limit.
+  late final _is.ColumnDateTime expires;
+
   @override
   List<_is.Column> get columns => [
     id,
@@ -573,6 +610,7 @@ class SnpTable extends _is.Table<int?> {
     totalBytes,
     statusUpdated,
     created,
+    expires,
   ];
 }
 
@@ -650,6 +688,69 @@ class SnpRepository {
       transaction: transaction,
       lockMode: lockMode,
       lockBehavior: lockBehavior,
+    );
+  }
+
+  /// Emits [Snp]s matching the given query parameters every time the
+  /// source tables are modified.
+  ///
+  /// Use [where] to specify which items to include in the return value.
+  /// If none is specified, all items will be returned.
+  ///
+  /// To specify the order of the items use [orderBy] or [orderByList]
+  /// when sorting by multiple columns.
+  ///
+  /// The maximum number of items can be set by [limit]. If no limit is set,
+  /// all items matching the query will be returned.
+  ///
+  /// [offset] defines how many items to skip, after which [limit] (or all)
+  /// items are read from the database.
+  ///
+  /// Use [throttle] to specify the minimum interval between queries. It can
+  /// also be set to `null`, in which case the stream will only be throttled
+  /// when its subscription is paused.
+  ///
+  /// Source tables are collected from the queried table, [where], [orderBy],
+  /// [orderByList], and the [include] graph. [alsoTriggerOnTables] is added
+  /// to that set. Pass [Table] instances such as `Snp.t`.
+  ///
+  /// Raw [Expression] SQL is not inspected. Tables referenced only in raw
+  /// SQL must be passed via [alsoTriggerOnTables].
+  ///
+  /// The stream always reads committed state and never joins an ambient
+  /// [Transaction]. Emissions for a write fire after that write commits.
+  ///
+  /// Currently only supported on SQLite. Calling this method on PostgreSQL
+  /// throws an [UnsupportedError].
+  ///
+  /// ```dart
+  /// var subscription = Persons.db.watch(
+  ///   session,
+  ///   where: (t) => t.lastName.equals('Jones'),
+  ///   orderBy: (t) => t.firstName,
+  ///   limit: 100,
+  /// ).listen((persons) {
+  ///   // Handle the latest matching rows.
+  /// });
+  /// ```
+  _ida.Stream<List<Snp>> watch(
+    _is.DatabaseSession session, {
+    _is.WhereExpressionBuilder<SnpTable>? where,
+    int? limit,
+    int? offset,
+    _is.OrderByBuilder<SnpTable>? orderBy,
+    _is.OrderByListBuilder<SnpTable>? orderByList,
+    Duration? throttle = const Duration(milliseconds: 30),
+    Iterable<_is.Table>? alsoTriggerOnTables,
+  }) {
+    return session.db.watch<Snp>(
+      where: where?.call(Snp.t),
+      orderBy: orderBy?.call(Snp.t),
+      orderByList: orderByList?.call(Snp.t),
+      limit: limit,
+      offset: offset,
+      throttle: throttle,
+      alsoTriggerOnTables: alsoTriggerOnTables,
     );
   }
 
