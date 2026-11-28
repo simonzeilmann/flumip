@@ -67,9 +67,8 @@ the browser:
    Until you do, `sudo cat /etc/flumip/initial-settings-password.env` shows it
    again; delete that file once it is changed. Installs made before this
    version started with `changeme`, and the tab warns until that is changed.
-2. **Genomes & SNP** — open the **⋮** menu beside *Genomes* and choose **Scan for
-   new genomes**. hg38 appears. Click
-   **Build index** on it and wait: `bwa index` on a human genome takes about an
+2. **Genomes & SNP** — click **Scan for new genomes** under the genome list.
+   hg38 appears. Select it, click **Build index** and wait: `bwa index` on a human genome takes about an
    hour, and the genome shows **Indexing** until it is done.
 3. **Projects** — **Create project**, give it a name, choose the genome, add a
    few genes (for example `BRCA1`), then **Save and start**.
@@ -84,7 +83,8 @@ That is a complete, working install. Before other people use it, put it
 ## Using FLUMIP
 
 The app has three tabs — **Projects**, **Genomes & SNP** and **Settings** — and a
-search box that finds projects, genomes and SNP sets by name.
+search box that finds projects, genomes and SNP sets by name. It fits a phone or
+tablet browser too: on a narrow screen a project's details move under its name.
 
 ### Genomes
 
@@ -102,12 +102,15 @@ Each genome folder holds:
 | `refGene.txt` | gene annotations, used to turn a gene symbol into coordinates |
 | `snp/<set>/` | optional built-in SNP sets (a bgzipped VCF and its `.tbi` index) |
 
-After adding or removing a folder, choose **Scan for new genomes** from the **⋮**
-menu beside *Genomes*. MIPGEN needs a
+The tab lists the genomes by category on the left; selecting one shows its
+size, index state and SNP sets. After adding or removing a folder, click **Scan
+for new genomes** under the list. MIPGEN needs a
 **bwa index** of the genome: click **Build index** on it (the log goes to
 `fa/bwa-index.log`). The genome picker marks a genome without one **Not
 indexed**, and one being built **Indexing**. The **Active** switch hides a
-genome from the project picker without deleting anything.
+genome from the project picker without deleting anything. The **⋮** menu beside
+*Genomes* holds **Recheck custom SNP sets**, which reconciles the custom sets
+with the files on disk, as the server does on every start.
 
 To add another genome later, run `setup-mipgen.sh` again with its name, for
 example `./deployment/setup-mipgen.sh --download hg19`, then scan and index it.
@@ -124,12 +127,13 @@ samples.
   `fetch-genome` with Docker) installs dbSNP common variants for hg38 and
   dbSNP 155 for hs1. Only an
   administrator can change or remove them.
-- **Custom sets** are added from the genome's page with **Add a custom SNP
-  set**, either by **uploading** a VCF and its index or by **fetching from a
-  URL**. The VCF must be **bgzip**-compressed (`bgzip -c file.vcf > file.vcf.gz`,
-  then `tabix -p vcf file.vcf.gz`); a plain gzip file is rejected. Tick **Share
-  with everyone on this server** to make a set visible to other users; otherwise
-  it is yours.
+- **Custom sets** are added from the genome's page with **Add SNP set**,
+  either by **uploading** a VCF or by **fetching from a URL**. The VCF must be
+  **bgzip**-compressed (`bgzip -c file.vcf > file.vcf.gz`); a plain gzip file is
+  rejected. Its tabix index (`tabix -p vcf file.vcf.gz`) is optional: without
+  one, the server builds it. Tick **Share with everyone on this server** to make
+  a set visible to other users; otherwise it is yours. The genome's page lists
+  its sets in two groups, **Shared** and **Private**.
 
 ⚠️ A SNP set must be for **the same genome build** as the project. MIPGEN does not
 check this, and coordinates from the wrong build silently produce the wrong
@@ -187,6 +191,9 @@ produced, and offers:
   works without signing in; treat it like a share link.
 - **Download** — each file individually, or **Download all** as one zip.
 - **More** → **View track file** / **View design log**.
+
+A design that fails says **The design failed** and why, above the run
+options, and **Generate MIPs** starts it again once the cause is fixed.
 
 ---
 
