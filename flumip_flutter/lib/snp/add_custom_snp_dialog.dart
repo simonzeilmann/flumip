@@ -284,8 +284,8 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
   /// In place of the share switch: what a guest's set is, and how long it
   /// stays.
   Widget _guestNote(GuestSnpLimits limits) => Text(
-    'Only you can see and use it. Files can be up to '
-    '${formatBytes(limits.maxBytes)} each, and the set is deleted '
+    'Only you can see and use it. The file can be up to '
+    '${formatBytes(limits.maxBytes)}, and the set is deleted '
     'automatically after ${describeRetention(limits.retention)}.',
     style: TextStyle(color: context.colours.onSurfaceVariant, fontSize: 12),
   );
@@ -395,17 +395,24 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
       onChoose: _chooseVcf,
       onClear: () => setState(() => _vcfFile = null),
     ),
-    const SizedBox(height: 12),
-    _filePicker(
-      label: 'Choose the .vcf.gz.tbi index (optional)',
-      file: _tbiFile,
-      error: _tbiFileError,
-      onChoose: _chooseTbi,
-      onClear: () => setState(() => _tbiFile = null),
-    ),
+    // A guest sends the VCF alone: the server refuses an index from one and
+    // builds its own, from a file it has read through first.
+    if (widget.guestLimits == null) ...[
+      const SizedBox(height: 12),
+      _filePicker(
+        label: 'Choose the .vcf.gz.tbi index (optional)',
+        file: _tbiFile,
+        error: _tbiFileError,
+        onChoose: _chooseTbi,
+        onClear: () => setState(() => _tbiFile = null),
+      ),
+    ],
     const SizedBox(height: 8),
     Text(
-      _tbiFile == null
+      widget.guestLimits != null
+          ? 'The server checks the file and builds its tabix index after the '
+                'upload finishes.'
+          : _tbiFile == null
           ? 'Without an index the server will build one with tabix after '
                 'the upload finishes.'
           : 'Both files will be sent, one after the other.',

@@ -39,8 +39,10 @@ database with the internet.
 
 Guests can browse the genome library and use every SNP set you provide.
 
-They can also **upload small SNP sets of their own**: a `.vcf.gz` and
-optionally its `.tbi`, each up to 10 MB by default. A guest's set is visible
+They can also **upload small SNP sets of their own**: one `.vcf.gz`, up to
+10 MB by default. The server reads the whole file before using it, refuses
+anything that is not a well-formed VCF, and builds the tabix index itself; a
+guest cannot send an index of their own. A guest's set is visible
 only to them and to administrators, can't be shared, and is deleted
 automatically after 7 days. A project that used it then runs without SNP
 masking. Each guest may have 3 sets at a time. All three numbers are settings
@@ -149,7 +151,7 @@ All in **Settings → Public instance**, shown once **Public mode** is on.
 | Keep a visitor's project for (hours) | 48 | How long a guest's new project lives, rounded up to the end of that day. It is also what each **Keep longer** adds. |
 | Longest a project can be kept (days) | 14 | How far **Keep longer** can push a deletion, counted from creation. Never shorter than the window above. Also how long a guest's cookie lasts between visits. |
 | Projects per visitor | 10 | How many projects one guest may have at a time. 0 means no limit. Administrators and signed-in users are not counted. |
-| Largest SNP file a visitor can upload (MB) | 10 | Applies to the VCF and the index separately. 0 means guests cannot add SNP sets. |
+| Largest SNP file a visitor can upload (MB) | 10 | The compressed `.vcf.gz`. A file may decompress to at most 100 times its size (64 MB for small files). 0 means guests cannot add SNP sets. |
 | SNP sets per visitor | 3 | How many SNP sets one guest may have at a time, failed uploads included. 0 means no limit. |
 | Keep a visitor's SNP set for (days) | 7 | Counted from the upload, rounded up to the end of that day. There is no **Keep longer** for SNP sets. |
 | Terms of use on the entry notice | empty | Replaces the default terms paragraph. The cookie paragraph is always shown. |

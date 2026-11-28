@@ -54,6 +54,9 @@ void main() {
 
     expect(find.text('Fetch from a URL'), findsNothing);
     expect(find.text('Choose the .vcf.gz file'), findsOneWidget);
+    // No index of their own: the server refuses one from a guest.
+    expect(find.textContaining('.vcf.gz.tbi'), findsNothing);
+    expect(find.textContaining('builds its tabix index'), findsOneWidget);
     expect(find.byType(SwitchListTile), findsNothing);
     expect(find.textContaining('deleted automatically after 7 days'), findsOne);
   });

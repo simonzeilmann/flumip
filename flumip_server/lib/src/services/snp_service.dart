@@ -7,6 +7,7 @@ import 'package:flumip_server/src/services/file_service.dart';
 import 'package:flumip_server/src/services/process_runner.dart';
 import 'package:flumip_server/src/services/settings_service.dart';
 import 'package:flumip_server/src/services/snp_downloader.dart';
+import 'package:flumip_server/src/services/vcf_check.dart';
 import 'package:serverpod/serverpod.dart';
 
 /// Which of the two files an SNP directory may hold.
@@ -113,6 +114,15 @@ class SnpService {
   }
 
   // ------------------------------------------------------------------ pure ---
+
+  /// Whether [snp] was added by a guest of a public instance.
+  ///
+  /// `Snp.expires` is the marker: only a guest's set has a deletion date. Read
+  /// off the set rather than off whoever is asking, so that what follows from
+  /// it — the size limit, no index of their own, the content check — still
+  /// holds after the guest's account has been pruned, and whoever ends up
+  /// touching the set.
+  static bool isGuestSet(Snp snp) => snp.expires != null;
 
   /// Which kind of SNP file [name] is, or null if it is not one at all.
   ///
@@ -659,6 +669,19 @@ class SnpService {
       return null;
     }
 
+    // ⚠️ A guest's set takes a VCF and nothing else. An index that arrives
+    // with its VCF is never looked at by this server — tabix does not run —
+    // and the first thing to parse it would be mipgen's tabix lookups, in
+    // native code, on bytes an anonymous visitor chose. The server builds the
+    // index itself instead, from a VCF it has read ([buildTabixIndex]).
+    if (kind == SnpFileKind.tbi && isGuestSet(snp)) {
+      session.log(
+        'Refused an index for guest SNP ${snp.id}: the server builds its own.',
+        level: LogLevel.warning,
+      );
+      return null;
+    }
+
     if (snp.folder.isEmpty) return null;
     final dir = Directory(snp.folder);
     if (!await dir.exists()) return null;
@@ -778,8 +801,25 @@ class SnpService {
       return;
     }
 
-    final found = snpFilesIn(entries);
+    var found = snpFilesIn(entries);
     snp.vcfPath = found.vcf!.path;
+
+    // The route refuses a guest's index (see [resolveUploadTarget]), so this
+    // finds nothing. It is here because the branch below marks a set ready on
+    // the strength of an index being present, and for a guest's set that must
+    // not depend on every way a file can reach this directory staying closed.
+    if (isGuestSet(snp) && found.tbi != null) {
+      for (final file in entries.whereType<File>()) {
+        if (file.uri.pathSegments.last.endsWith('.vcf.gz.tbi')) {
+          await file.delete();
+        }
+      }
+      session.log(
+        'Discarded an index found in guest SNP ${snp.id}.',
+        level: LogLevel.warning,
+      );
+      found = (vcf: found.vcf, tbi: null);
+    }
 
     // ⚠️ Checked on *both* branches. When an index was uploaded alongside the
     // VCF, tabix never runs — so without this, nothing whatsoever would look at
@@ -1031,6 +1071,27 @@ class SnpService {
       if (problem != null) {
         await _fail(session, snp, problem);
         return;
+      }
+
+      // ⚠️ A guest's file is read in full before tabix is given it, and tabix
+      // is the first native code to open it. The two checks above look at 46
+      // bytes; everything between them is whatever an anonymous visitor sent.
+      // Here rather than in [settleUpload], so that it also covers a retry and
+      // the rebuild a reconcile pass starts: every way a guest's set can
+      // become ready comes through this method, because it never has an index
+      // the server did not build.
+      if (isGuestSet(snp)) {
+        await _setStatus(
+          session,
+          snp,
+          SnpImportStatus.indexing,
+          'Checking the file',
+        );
+        final contentProblem = await vcfContentProblem(vcf);
+        if (contentProblem != null) {
+          await _fail(session, snp, contentProblem);
+          return;
+        }
       }
 
       await _setStatus(

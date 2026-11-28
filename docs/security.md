@@ -66,6 +66,16 @@ or SNP set is in [authorization.md](authorization.md); sign-in is in
 
 - An SNP set holds exactly one `.vcf.gz` and at most one `.tbi`. To replace the
   files, cancel the set and upload again.
+- **A guest's upload is read before it is used.** On a public instance a
+  visitor's VCF is decompressed and checked from start to end before tabix or
+  MIPGEN opens it. It is refused if a compressed block is damaged, if it
+  decompresses to more than 100 times its size (64 MB for small files), if a
+  line is longer than 1 MB, or if any line is not a VCF header or a record
+  with a chromosome, a numeric position and eight columns. A guest cannot
+  upload a tabix index: the server always builds it, from the file it checked.
+- Files from signed-in users and administrators are not read through. Only
+  the start and end of the file are checked, as before.
+- No uploaded SNP file can be downloaded again, by its owner or anyone else.
 - Someone who can open a project that uses a private SNP set sees the set's
   name, but not where its files are or where they came from.
 - **Import from a web address.** Before connecting, the server looks the address
