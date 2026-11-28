@@ -144,12 +144,7 @@ class _CreateProjectWidgetState extends State<CreateProjectWidget> {
                     ErrorBanner(error, onDismiss: _controller.dismissError),
                   _detailsSection(),
                   _targetSection(context),
-                  _optionsToggle(),
-                  if (_controller.showOptions)
-                    ProjectOptionsFields(
-                      form: _controller.options,
-                      onChanged: _controller.optionsChanged,
-                    ),
+                  _optionsSection(),
                   _runSection(),
                 ],
               ),
@@ -337,17 +332,43 @@ class _CreateProjectWidgetState extends State<CreateProjectWidget> {
     ],
   );
 
-  Widget _optionsToggle() => FormSection(
+  /// The switch, and the options themselves opening under it in the same card.
+  ///
+  /// ⚠️ One card that grows, not a switch card followed by new ones: the
+  /// options are what the switch is about, so they belong inside its box.
+  Widget _optionsSection() => FormSection(
     title: 'MIP design options',
     description:
         'Defaults come from the server and suit most panels. '
         'Change them only if you know which knob you are turning.',
     children: [
-      SwitchListTile(
-        value: _controller.showOptions,
-        title: const Text('Show options'),
-        contentPadding: EdgeInsets.zero,
-        onChanged: (_) => _controller.toggleOptions(),
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SwitchListTile(
+            value: _controller.showOptions,
+            title: const Text('Show options'),
+            contentPadding: EdgeInsets.zero,
+            onChanged: (_) => _controller.toggleOptions(),
+          ),
+          // Grows and shrinks rather than jumping, so it reads as this card
+          // opening. The closed child is full width so the animation runs
+          // only in height.
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeInOut,
+            alignment: Alignment.topCenter,
+            child: _controller.showOptions
+                ? Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: ProjectOptionsFields(
+                      form: _controller.options,
+                      onChanged: _controller.optionsChanged,
+                    ),
+                  )
+                : const SizedBox(width: double.infinity),
+          ),
+        ],
       ),
     ],
   );

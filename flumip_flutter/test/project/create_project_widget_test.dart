@@ -67,6 +67,27 @@ void main() {
 
     expect(find.byType(ProjectOptionsFields), findsOneWidget);
     expect(find.text('Capture and arms'), findsOneWidget);
+
+    // ⚠️ Inside the card that holds the switch, not new cards below it.
+    final optionsCard = find.ancestor(
+      of: find.text('Show options'),
+      matching: find.byType(Card),
+    );
+    expect(
+      find.descendant(of: optionsCard, matching: find.text('Capture and arms')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: optionsCard, matching: find.text('Scoring')),
+      findsOneWidget,
+    );
+    final cards = find.byType(Card).evaluate().length;
+
+    await tester.tap(find.text('Show options'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProjectOptionsFields), findsNothing);
+    expect(find.byType(Card).evaluate().length, cards);
   });
 
   testWidgets('the three inputs a design needs are on the form', (

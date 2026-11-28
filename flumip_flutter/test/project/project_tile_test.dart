@@ -266,6 +266,94 @@ void main() {
     h.controller.dispose();
   });
 
+  group('⚠️ on a phone', () {
+    // The header used to put its five facts in `ListTile.trailing`, ~450px that
+    // never shrink, and `ListTile` gave the name what was left — on a 375px
+    // screen, so little that it wrapped one letter per line.
+    Future<Harness> pumpPhone(WidgetTester tester, {double width = 375}) async {
+      tester.view.physicalSize = Size(width, 812);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      final created = DateTime.utc(2026, 11, 20);
+      final h = Harness(
+        project: projectFixture(size: 1288490188).copyWith(
+          name: 'MIPs on FLT4, ANKRD11, KAT2B (11/2026)',
+          description: 'special-character title check',
+          created: created,
+          expires: created.add(const Duration(days: 7)),
+        ),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          home: Scaffold(
+            body: Padding(
+              // The projects tab's own gutter.
+              padding: const EdgeInsets.all(16),
+              child: SingleChildScrollView(
+                child: ProjectTile(
+                  project: h.project,
+                  onDelete: () {},
+                  controller: h.controller,
+                  // A public instance, so the deletion date is in the row too:
+                  // the widest the facts get.
+                  serverConfig: const AuthConfigSnapshot(
+                    enabled: true,
+                    buttonLabel: 'Sign in',
+                    publicMode: true,
+                    projectRetention: Duration(days: 7),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return h;
+    }
+
+    testWidgets('the name gets the width, and the facts go under it', (
+      tester,
+    ) async {
+      final h = await pumpPhone(tester);
+
+      final name = tester.getRect(
+        find.text('MIPs on FLT4, ANKRD11, KAT2B (11/2026)'),
+      );
+      // Most of a 343px tile, less the open and delete buttons.
+      expect(name.width, greaterThan(200));
+      final pill = tester.getRect(find.text('Draft'));
+      expect(pill.top, greaterThan(name.bottom));
+      expect(find.byIcon(Icons.auto_delete_outlined), findsOneWidget);
+      expect(find.byTooltip('Delete project'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      h.controller.dispose();
+    });
+
+    testWidgets('opened, it lays out without overflowing', (tester) async {
+      final h = await pumpPhone(tester);
+      await tester.tap(find.byIcon(Icons.arrow_drop_down));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(ProjectOptionsView), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      h.controller.dispose();
+    });
+
+    testWidgets('a tablet in portrait keeps the one-line row', (tester) async {
+      final h = await pumpPhone(tester, width: 768);
+
+      final name = tester.getRect(
+        find.text('MIPs on FLT4, ANKRD11, KAT2B (11/2026)'),
+      );
+      final pill = tester.getRect(find.text('Draft'));
+      expect(pill.left, greaterThan(name.right));
+      expect(tester.takeException(), isNull);
+      h.controller.dispose();
+    });
+  });
+
   testWidgets('⚠️ a controller passed in is not disposed by the tile', (
     tester,
   ) async {

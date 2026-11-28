@@ -47,29 +47,34 @@ class SettingsPasswordGate extends StatelessWidget {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 420),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          spacing: 16,
-          children: [
-            Text(
-              'Settings password',
-              style: context.text.titleMedium,
-              textAlign: TextAlign.center,
-            ),
-            TextField(
-              controller: controller,
-              obscureText: true,
-              enableSuggestions: false,
-              autocorrect: false,
-              decoration: const InputDecoration(labelText: 'Password'),
-              onSubmitted: (_) => onSubmit(),
-            ),
-            FilledButton(
-              onPressed: onSubmit,
-              child: const Text('Load settings'),
-            ),
-          ],
+        // The gutter the other tabs have: on a phone, narrower than 420, the
+        // field otherwise ran into both edges of the screen.
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 16,
+            children: [
+              Text(
+                'Settings password',
+                style: context.text.titleMedium,
+                textAlign: TextAlign.center,
+              ),
+              TextField(
+                controller: controller,
+                obscureText: true,
+                enableSuggestions: false,
+                autocorrect: false,
+                decoration: const InputDecoration(labelText: 'Password'),
+                onSubmitted: (_) => onSubmit(),
+              ),
+              FilledButton(
+                onPressed: onSubmit,
+                child: const Text('Load settings'),
+              ),
+            ],
+          ),
         ),
       ),
     );

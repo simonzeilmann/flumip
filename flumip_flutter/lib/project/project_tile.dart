@@ -275,67 +275,7 @@ class _ProjectTileState extends State<ProjectTile> {
       margin: const EdgeInsets.symmetric(vertical: 4),
       child: Column(
         children: [
-          ListTile(
-            leading: IconButton(
-              icon: Icon(
-                _controller.expanded
-                    ? Icons.arrow_drop_up
-                    : Icons.arrow_drop_down,
-              ),
-              onPressed: _controller.toggleExpanded,
-            ),
-            // ⚠️ SelectableText, not Text. A project name is something people
-            // copy into a lab notebook or an email, and in a Flutter web build
-            // ordinary text cannot be selected at all.
-            title: SelectableText(
-              project.name,
-              style: context.text.titleMedium,
-            ),
-            subtitle: project.description.isEmpty
-                ? null
-                : SelectableText(
-                    project.description,
-                    style: context.text.bodySmall,
-                    maxLines: 2,
-                  ),
-            trailing: Wrap(
-              spacing: 12,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                // What this project is doing, without having to open it.
-                ProjectStatePill(state: ProjectState.of(project)),
-                Text(DateFormat('dd.MM.yyyy').format(project.created)),
-                if (project.keptIndefinitely &&
-                    _serverConfig.projectRetention != null)
-                  const Tooltip(
-                    message: 'Kept indefinitely by an administrator',
-                    child: Icon(Icons.all_inclusive, size: 16),
-                  ),
-                if (deletion != null)
-                  Tooltip(
-                    message: 'Kept until the end of this day',
-                    child: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      spacing: 4,
-                      children: [
-                        const Icon(Icons.auto_delete_outlined, size: 16),
-                        Text(
-                          DateFormat(
-                            'dd.MM.yyyy',
-                          ).format(lastDayKept(deletion)),
-                        ),
-                      ],
-                    ),
-                  ),
-                Text(formatBytes(project.size)),
-                IconButton(
-                  icon: const Icon(Icons.delete),
-                  tooltip: 'Delete project',
-                  onPressed: _confirmDelete,
-                ),
-              ],
-            ),
-          ),
+          _header(project, deletion),
           if (_controller.expanded) ...[
             _ProjectLifetimeRow(
               deletion: deletion,
@@ -403,6 +343,113 @@ class _ProjectTileState extends State<ProjectTile> {
           ],
         ],
       ),
+    );
+  }
+
+  /// Below this tile width the facts move under the name instead of beside it.
+  ///
+  /// ⚠️ Beside it, they are a `ListTile.trailing` of five items that is about
+  /// 450px wide and never shrinks — `ListTile` gives the title whatever is
+  /// left. On a 375px phone that was nothing, and the project name wrapped one
+  /// letter per line down the screen. 720 keeps a tablet in portrait (a ~736px
+  /// tile) on the one-line layout, where the title still gets ~200px.
+  static const double _compactHeaderWidth = 720;
+
+  /// The collapsed row: open/close, name and description, and what the
+  /// project is doing — beside the name on a wide tile, under it on a narrow
+  /// one.
+  Widget _header(Project project, DateTime? deletion) {
+    final open = IconButton(
+      icon: Icon(
+        _controller.expanded ? Icons.arrow_drop_up : Icons.arrow_drop_down,
+      ),
+      tooltip: _controller.expanded ? 'Close project' : 'Open project',
+      onPressed: _controller.toggleExpanded,
+    );
+    // ⚠️ SelectableText, not Text. A project name is something people copy
+    // into a lab notebook or an email, and in a Flutter web build ordinary
+    // text cannot be selected at all.
+    final title = SelectableText(project.name, style: context.text.titleMedium);
+    final description = project.description.isEmpty
+        ? null
+        : SelectableText(
+            project.description,
+            style: context.text.bodySmall,
+            // ⚠️ `minLines` matters: a `SelectableText` with only `maxLines: 2`
+            // is always two lines tall, so a one-line description left a blank
+            // line under it.
+            minLines: 1,
+            maxLines: 2,
+          );
+    final facts = <Widget>[
+      // What this project is doing, without having to open it.
+      ProjectStatePill(state: ProjectState.of(project)),
+      Text(DateFormat('dd.MM.yyyy').format(project.created)),
+      if (project.keptIndefinitely && _serverConfig.projectRetention != null)
+        const Tooltip(
+          message: 'Kept indefinitely by an administrator',
+          child: Icon(Icons.all_inclusive, size: 16),
+        ),
+      if (deletion != null)
+        Tooltip(
+          message: 'Kept until the end of this day',
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            spacing: 4,
+            children: [
+              const Icon(Icons.auto_delete_outlined, size: 16),
+              Text(DateFormat('dd.MM.yyyy').format(lastDayKept(deletion))),
+            ],
+          ),
+        ),
+      Text(formatBytes(project.size)),
+    ];
+    final delete = IconButton(
+      icon: const Icon(Icons.delete),
+      tooltip: 'Delete project',
+      onPressed: _confirmDelete,
+    );
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        if (constraints.maxWidth >= _compactHeaderWidth) {
+          return ListTile(
+            leading: open,
+            title: title,
+            subtitle: description,
+            trailing: Wrap(
+              spacing: 12,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [...facts, delete],
+            ),
+          );
+        }
+        return ListTile(
+          // Tighter than the default 16 a side: on a phone every pixel the
+          // padding keeps is one the name does not get.
+          contentPadding: const EdgeInsets.symmetric(horizontal: 4),
+          horizontalTitleGap: 4,
+          leading: open,
+          title: title,
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              spacing: 6,
+              children: [
+                ?description,
+                Wrap(
+                  spacing: 12,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: facts,
+                ),
+              ],
+            ),
+          ),
+          trailing: delete,
+        );
+      },
     );
   }
 

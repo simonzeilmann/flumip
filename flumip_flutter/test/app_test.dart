@@ -57,8 +57,9 @@ void main() {
     required AuthController auth,
     void Function(String url)? openUrl,
     String version = '1.2.3',
+    Size size = const Size(1400, 900),
   }) async {
-    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.physicalSize = size;
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
 
@@ -266,6 +267,38 @@ void main() {
 
       await tester.tap(find.textContaining('Github:'));
 
+      expect(opened, ['https://github.com/simonzeilmann/flumip']);
+    });
+
+    testWidgets('⚠️ on a phone the footer fits, legal links and all', (
+      tester,
+    ) async {
+      // The full GitHub URL is ~290px; at 375px it pushed the version off the
+      // end of a `Row` that cannot wrap. A public instance adds two more links.
+      final opened = <String>[];
+      final auth = AuthController(
+        navigate: navigations.add,
+        fetchConfig: () async => const AuthConfigSnapshot(
+          enabled: false,
+          buttonLabel: 'Sign in',
+          imprintUrl: 'https://example.org/imprint',
+          privacyUrl: 'https://example.org/privacy',
+        ),
+        fetchSession: () async => null,
+      );
+      await auth.bootstrap();
+      await pumpHome(
+        tester,
+        auth: auth,
+        openUrl: opened.add,
+        size: const Size(375, 812),
+      );
+
+      expect(tester.takeException(), isNull);
+      expect(find.text('Imprint'), findsOneWidget);
+      expect(find.text('Privacy policy'), findsOneWidget);
+      expect(find.text('v: 1.2.3'), findsOneWidget);
+      await tester.tap(find.text('GitHub'));
       expect(opened, ['https://github.com/simonzeilmann/flumip']);
     });
 

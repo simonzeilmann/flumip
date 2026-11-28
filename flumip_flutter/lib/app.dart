@@ -120,21 +120,27 @@ class _SignInScreen extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(title: const Text(siteTitle), centerTitle: true),
       body: Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          spacing: 20,
-          children: [
-            const Icon(Icons.lock_outline, size: 64),
-            Text(
-              'This FLUMIP server requires you to sign in.',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            ElevatedButton.icon(
-              onPressed: onSignIn,
-              icon: const Icon(Icons.login),
-              label: Text(label),
-            ),
-          ],
+        // A gutter for a phone, where the sentence wraps and would otherwise
+        // run to both edges of the screen.
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 24),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            spacing: 20,
+            children: [
+              const Icon(Icons.lock_outline, size: 64),
+              Text(
+                'This FLUMIP server requires you to sign in.',
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.titleMedium,
+              ),
+              ElevatedButton.icon(
+                onPressed: onSignIn,
+                icon: const Icon(Icons.login),
+                label: Text(label),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -217,10 +223,9 @@ class MyHomePage extends StatelessWidget {
             isScrollable: true,
             tabAlignment: TabAlignment.center,
             tabs: [
-              const Tab(text: 'Projects', icon: Icon(Icons.folder)),
-              const Tab(text: 'Genomes & SNP', icon: Icon(Icons.dns)),
-              if (showSettings)
-                const Tab(text: 'Settings', icon: Icon(Icons.settings)),
+              _tab(context, 'Projects', Icons.folder),
+              _tab(context, 'Genomes & SNP', Icons.dns),
+              if (showSettings) _tab(context, 'Settings', Icons.settings),
             ],
           ),
         ),
@@ -268,30 +273,51 @@ class MyHomePage extends StatelessWidget {
                 children: [
                   // A public site in Germany has to link both from every page.
                   // Empty on an internal install, where neither is set.
+                  // Flexible, like the GitHub link: with all three on a phone,
+                  // or a large text setting, they shorten instead of pushing
+                  // the row past the edge.
                   if (auth.config.imprintUrl.isNotEmpty)
-                    _FooterLink(
-                      label: 'Imprint',
-                      onTap: () =>
-                          (openUrl ?? openExternalUrl)(auth.config.imprintUrl),
+                    Flexible(
+                      child: _FooterLink(
+                        label: 'Imprint',
+                        onTap: () => (openUrl ?? openExternalUrl)(
+                          auth.config.imprintUrl,
+                        ),
+                      ),
                     ),
                   if (auth.config.privacyUrl.isNotEmpty)
-                    _FooterLink(
-                      label: 'Privacy policy',
-                      onTap: () =>
-                          (openUrl ?? openExternalUrl)(auth.config.privacyUrl),
+                    Flexible(
+                      child: _FooterLink(
+                        label: 'Privacy policy',
+                        onTap: () => (openUrl ?? openExternalUrl)(
+                          auth.config.privacyUrl,
+                        ),
+                      ),
                     ),
-                  // Fill remaining space so version stays at bottom-right
-                  const Spacer(),
-                  // Clickable GitHub link
-                  InkWell(
-                    onTap: () => (openUrl ?? openExternalUrl)(_githubUrl),
-                    child: Semantics(
-                      button: true,
-                      label: 'Open project on GitHub',
-                      child: Text(
-                        'Github: $_githubUrl',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          decoration: TextDecoration.underline,
+                  // Clickable GitHub link, pushed to the right so the version
+                  // stays at bottom-right. ⚠️ Expanded rather than a `Spacer`
+                  // in front, and only the word on a phone: the full URL is
+                  // ~290px, and at 375px it pushed the version off the end of
+                  // a `Row` that cannot wrap.
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: InkWell(
+                        onTap: () => (openUrl ?? openExternalUrl)(_githubUrl),
+                        child: Semantics(
+                          button: true,
+                          label: 'Open project on GitHub',
+                          child: Text(
+                            MediaQuery.sizeOf(context).width < 600
+                                ? 'GitHub'
+                                : 'Github: $_githubUrl',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  decoration: TextDecoration.underline,
+                                ),
+                          ),
                         ),
                       ),
                     ),
@@ -311,6 +337,21 @@ class MyHomePage extends StatelessWidget {
   }
 }
 
+/// One tab, 16px shorter on a phone.
+///
+/// Material's icon-and-label tab is 72px tall. On an 812px phone the app bar,
+/// the tabs and the footer were already a quarter of the screen before any
+/// content, so there the icon sits closer to its label instead.
+Widget _tab(BuildContext context, String text, IconData icon) {
+  final phone = MediaQuery.sizeOf(context).width < 600;
+  return Tab(
+    text: text,
+    icon: Icon(icon),
+    height: phone ? 56 : null,
+    iconMargin: phone ? const EdgeInsets.only(bottom: 2) : null,
+  );
+}
+
 class _FooterLink extends StatelessWidget {
   const _FooterLink({required this.label, required this.onTap});
 
@@ -325,6 +366,8 @@ class _FooterLink extends StatelessWidget {
         onTap: onTap,
         child: Text(
           label,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
           style: Theme.of(
             context,
           ).textTheme.bodySmall?.copyWith(decoration: TextDecoration.underline),
