@@ -101,12 +101,16 @@ class GenomeController extends ChangeNotifier {
     _notify();
   }
 
-  void toggleCategory(String? category) {
+  /// Opens [category] in the rail, or closes the open one when null.
+  ///
+  /// Completes once the opened category's genomes have arrived (or failed), for
+  /// [selectFirstGenome]; the rail does not wait for it.
+  Future<void> toggleCategory(String? category) async {
     _expandedCategory = category;
     _genomes = const [];
     _loadingCategory = category;
     _notify();
-    if (category != null) _refreshGenomes(category);
+    if (category != null) await _refreshGenomes(category);
   }
 
   Future<void> _refreshGenomes(String category) async {
@@ -127,6 +131,7 @@ class GenomeController extends ChangeNotifier {
   }
 
   void selectGenome(Genome genome) {
+    _chosen = true;
     _selectedGenome = genome;
     _detailError = null;
     _failures = 0;
@@ -145,8 +150,9 @@ class GenomeController extends ChangeNotifier {
   /// [category] is skipped rather than passed on, because `toggleCategory(null)`
   /// *closes* the rail — the opposite of what revealing wants.
   Future<void> revealGenome(int genomeId, String? category) async {
+    _chosen = true;
     if (category != null && _expandedCategory != category) {
-      toggleCategory(category);
+      unawaited(toggleCategory(category));
     }
     try {
       _selectedGenome = await _loadGenome(genomeId);
@@ -158,6 +164,29 @@ class GenomeController extends ChangeNotifier {
       _detailError = describeError(e);
       _notify();
     }
+  }
+
+  /// Set once the reader has picked a genome, by a click or a search result.
+  bool _chosen = false;
+
+  /// Set once [selectFirstGenome] has run, so it does so at most once.
+  bool _firstAsked = false;
+
+  /// Opens the first category and selects its first genome, unless a genome has
+  /// already been chosen. The wide layout's starting point, so its detail pane is
+  /// not left empty beside a list that has something in it.
+  ///
+  /// ⚠️ Stands down if anything chose in the meantime: a search result arriving
+  /// while the category loads must win, not be replaced by the first genome.
+  Future<void> selectFirstGenome() async {
+    if (_firstAsked || _chosen || _categories.isEmpty) return;
+    _firstAsked = true;
+    final category = _expandedCategory ?? _categories.first;
+    if (_expandedCategory != category || _loadingCategory == category) {
+      await toggleCategory(category);
+    }
+    if (_chosen || _expandedCategory != category || _genomes.isEmpty) return;
+    selectGenome(_genomes.first);
   }
 
   /// Drops the selection and stops the poll. The narrow layout's back button.

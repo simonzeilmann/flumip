@@ -208,17 +208,33 @@ void main() {
     expect(find.textContaining('150 MB'), findsOneWidget);
   });
 
-  testWidgets('category, size and id share one subdued line', (tester) async {
+  testWidgets('category, size, index, active and id are labelled', (
+    tester,
+  ) async {
     await pumpPane(tester, genomeFixture());
-    expect(
-      find.textContaining('Homo sapiens · 3.10 GB · ID 12'),
-      findsOneWidget,
-    );
+    for (final label in ['Category', 'Size', 'Index', 'Active', 'ID']) {
+      expect(find.text(label), findsOneWidget, reason: label);
+    }
+    expect(find.text('Homo sapiens'), findsOneWidget);
+    expect(find.text('3.10 GB'), findsOneWidget);
+    expect(find.text('12'), findsOneWidget);
   });
 
-  testWidgets('a genome with no category still reads properly', (tester) async {
+  testWidgets('⚠️ the facts share one row when there is room', (tester) async {
+    // Each value sits in an `Align`, and a plain one fills the width a `Wrap`
+    // offers — the whole row — so the facts stacked one per line. Only seen in
+    // the browser; nothing above looks at positions.
+    await pumpPane(tester, genomeFixture());
+    final top = tester.getTopLeft(find.text('Category')).dy;
+    for (final label in ['Size', 'Index', 'Active', 'ID']) {
+      expect(tester.getTopLeft(find.text(label)).dy, top, reason: label);
+    }
+  });
+
+  testWidgets('a genome with no category leaves the field out', (tester) async {
     await pumpPane(tester, genomeFixture(category: null));
-    expect(find.textContaining('3.10 GB · ID 12'), findsOneWidget);
+    expect(find.text('Category'), findsNothing);
+    expect(find.text('3.10 GB'), findsOneWidget);
     expect(find.textContaining('null'), findsNothing);
   });
 

@@ -20,11 +20,21 @@ import 'genome_rail.dart';
 /// replaces three equal columns whose first two contained fixed-width lists
 /// floating in empty thirds.
 ///
+/// Both panes are outlined cards inside the same centred column as the projects
+/// tab, so the three tabs share one frame. On a wide window the first genome is
+/// opened straight away rather than leaving the detail empty.
+///
 /// Everything that fetches or changes anything is in [GenomeController]; this
 /// file is layout plus the two things that genuinely need a `BuildContext`: the
 /// confirm dialog and the snack bars.
 class GenomeTab extends StatefulWidget {
-  const GenomeTab({super.key, this.controller, this.reveals, this.access});
+  const GenomeTab({
+    super.key,
+    this.controller,
+    this.reveals,
+    this.access,
+    this.snpSection,
+  });
 
   /// The controller to use, or null to build one from the app-wide client.
   ///
@@ -43,6 +53,13 @@ class GenomeTab extends StatefulWidget {
   /// answer. Decides whether removing an index and the Active switch are
   /// offered.
   final AccessController? access;
+
+  /// Builds the SNP list for a genome, or null for the real [SnpSection].
+  ///
+  /// ⚠️ Tests only. `SnpSection` builds its controller from the app-wide client,
+  /// and a wide tab now opens the first genome by itself — so without a stand-in
+  /// every tab test that has a genome would reach for the network.
+  final Widget Function(Genome genome)? snpSection;
 
   @override
   State<GenomeTab> createState() => _GenomeTabState();
@@ -145,9 +162,11 @@ class _GenomeTabState extends State<GenomeTab> {
       onDismissError: _controller.dismissRailError,
     );
 
+    // Framed like the other two tabs: a centred column with a margin, and every
+    // region an outlined card. This tab used to run edge to edge with the rail
+    // flush against the window, which read as a different app.
     return ContentWidth(
-      maxWidth: ContentWidth.wide,
-      padding: EdgeInsets.zero,
+      padding: const EdgeInsets.all(16),
       child: LayoutBuilder(
         builder: (context, constraints) {
           final wide = constraints.maxWidth >= kSplitWidth;
@@ -155,24 +174,53 @@ class _GenomeTabState extends State<GenomeTab> {
           if (!wide) {
             // One pane at a time. A plain conditional rather than an
             // IndexedStack: an offscreen SnpSection would go on polling.
+            //
+            // Nothing is picked for the reader here: on a narrow window the
+            // detail *replaces* the rail, so choosing for them would skip the
+            // list they came to read.
             return genome == null
-                ? rail
+                ? _framed(rail)
                 : _detail(genome, onBack: _controller.clearSelection);
           }
 
+          if (genome == null) _selectFirstGenomeOnce();
+
           return Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
+            spacing: 16,
             children: [
-              SizedBox(width: 320, child: rail),
-              const VerticalDivider(width: 1),
+              SizedBox(width: 320, child: _framed(rail)),
               Expanded(
-                child: genome == null ? _placeholder(context) : _detail(genome),
+                child: genome == null
+                    ? _framed(_placeholder(context))
+                    : _detail(genome),
               ),
             ],
           );
         },
       ),
     );
+  }
+
+  /// One outlined card around [child], clipped so a list scrolling inside it
+  /// stays inside the rounded corners.
+  Widget _framed(Widget child) =>
+      Card(clipBehavior: Clip.antiAlias, child: child);
+
+  bool _askedForFirstGenome = false;
+
+  /// Opens the first genome once, on a wide window, so the tab never lands on an
+  /// empty pane saying "Select a genome." while the list beside it has one.
+  ///
+  /// Once per tab: after that an empty detail is the reader's own doing. The
+  /// controller also stands down if a search result or a click got there first.
+  void _selectFirstGenomeOnce() {
+    if (_askedForFirstGenome || _controller.categories.isEmpty) return;
+    _askedForFirstGenome = true;
+    // Not during build: selecting notifies, and notifying rebuilds this.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _controller.selectFirstGenome();
+    });
   }
 
   /// A guest on a public instance: browses the library, manages none of it,
@@ -191,11 +239,13 @@ class _GenomeTabState extends State<GenomeTab> {
 
   Widget _detail(Genome genome, {VoidCallback? onBack}) => GenomeDetailPane(
     genome: genome,
-    snpSection: SnpSection(
-      genome: genome,
-      canAdd: !_isGuest || _guestSnpLimits != null,
-      guestLimits: _guestSnpLimits,
-    ),
+    snpSection:
+        widget.snpSection?.call(genome) ??
+        SnpSection(
+          genome: genome,
+          canAdd: !_isGuest || _guestSnpLimits != null,
+          guestLimits: _guestSnpLimits,
+        ),
     canManage: !_isGuest,
     // ⚠️ `mayAdminister`, not `isAdmin`: an install without sign-in has no
     // administrators and refuses nobody, and `isAdmin` alone would take these

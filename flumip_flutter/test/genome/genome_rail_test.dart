@@ -31,6 +31,7 @@ Future<void> pumpRail(
   void Function(Genome)? onGenomeSelected,
   VoidCallback? onCollectGenomes,
   VoidCallback? onCollectCustomSnps,
+  bool canManage = true,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
@@ -49,6 +50,7 @@ Future<void> pumpRail(
             onGenomeSelected: onGenomeSelected ?? (_) {},
             onCollectGenomes: onCollectGenomes ?? () {},
             onCollectCustomSnps: onCollectCustomSnps ?? () {},
+            canManage: canManage,
           ),
         ),
       ),
@@ -73,6 +75,28 @@ void main() {
       genomes: [genomeFixture(name: 'hg38')],
     );
     expect(find.text('hg38'), findsOneWidget);
+  });
+
+  testWidgets('a category is bold and its genomes hang under it', (
+    tester,
+  ) async {
+    await pumpRail(
+      tester,
+      expandedCategory: 'Homo sapiens',
+      genomes: [genomeFixture(name: 'hg38')],
+    );
+
+    final category = tester.widget<Text>(find.text('Homo sapiens'));
+    final genome = tester.widget<Text>(find.text('hg38'));
+    expect(category.style?.fontWeight, FontWeight.w700);
+    expect(genome.style?.fontWeight, isNot(FontWeight.w700));
+
+    expect(
+      tester.getTopLeft(find.text('hg38')).dx,
+      greaterThan(tester.getTopLeft(find.text('Homo sapiens')).dx + 16),
+    );
+    // Below the header, between the two categories, and above the footer.
+    expect(find.byType(Divider), findsNWidgets(3));
   });
 
   testWidgets('tapping a closed category asks to open it', (tester) async {
@@ -155,26 +179,27 @@ void main() {
     expect(find.text('The server did not answer.'), findsOneWidget);
   });
 
-  group('the library menu', () {
-    testWidgets('offers both maintenance actions', (tester) async {
+  group('library actions', () {
+    testWidgets('scanning is a button, not hidden in the menu', (tester) async {
+      var scanned = false;
+      await pumpRail(tester, onCollectGenomes: () => scanned = true);
+
+      await tester.tap(
+        find.widgetWithText(OutlinedButton, 'Scan for new genomes'),
+      );
+      await tester.pumpAndSettle();
+
+      expect(scanned, isTrue);
+    });
+
+    testWidgets('the menu holds only the SNP recheck', (tester) async {
       await pumpRail(tester);
       await tester.tap(find.byIcon(Icons.more_vert));
       await tester.pumpAndSettle();
 
-      expect(find.text('Scan for new genomes'), findsOneWidget);
       expect(find.text('Recheck custom SNP sets'), findsOneWidget);
-    });
-
-    testWidgets('scanning calls back', (tester) async {
-      var scanned = false;
-      await pumpRail(tester, onCollectGenomes: () => scanned = true);
-
-      await tester.tap(find.byIcon(Icons.more_vert));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Scan for new genomes'));
-      await tester.pumpAndSettle();
-
-      expect(scanned, isTrue);
+      // The button behind the menu is still there; the menu has no copy of it.
+      expect(find.text('Scan for new genomes'), findsOneWidget);
     });
 
     testWidgets('rechecking SNP sets calls back', (tester) async {
@@ -188,10 +213,19 @@ void main() {
 
       expect(rechecked, isTrue);
     });
+
+    testWidgets('a guest is offered neither', (tester) async {
+      await pumpRail(tester, canManage: false);
+      expect(find.text('Scan for new genomes'), findsNothing);
+      expect(find.byIcon(Icons.more_vert), findsNothing);
+    });
   });
 
   testWidgets('an install with no genomes says what to do', (tester) async {
     await pumpRail(tester, categories: const []);
-    expect(find.textContaining('Scan for new genomes'), findsOneWidget);
+    expect(
+      find.textContaining('Use "Scan for new genomes" below'),
+      findsOneWidget,
+    );
   });
 }

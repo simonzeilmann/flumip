@@ -64,7 +64,6 @@ void main() {
     ) async {
       // A form is not a table: two field columns, not three data columns.
       expect(ContentWidth.form, lessThan(ContentWidth.content));
-      expect(ContentWidth.content, lessThan(ContentWidth.wide));
     });
 
     testWidgets('an Expanded child still resolves inside the cap', (

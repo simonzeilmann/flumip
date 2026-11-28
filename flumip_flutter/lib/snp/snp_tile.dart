@@ -54,54 +54,48 @@ class SnpTile extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 1,
-      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
-      child: Padding(
-        padding: const EdgeInsets.all(10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    snp.name,
-                    style: const TextStyle(fontWeight: FontWeight.bold),
-                  ),
-                ),
-                if (_mayEdit || isAdmin) _menu(context),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Wrap(spacing: 6, runSpacing: 4, children: _chips(context)),
-            if (snp.description.isNotEmpty)
-              Padding(
-                padding: const EdgeInsets.only(top: 6),
-                child: Text(
-                  snp.description,
-                  style: TextStyle(color: context.colours.onSurfaceVariant),
-                ),
-              ),
+    // A row, not a card: the list already sits in an outlined card, and a
+    // raised grey card inside that was a third surface no other tab uses. The
+    // list draws the dividers between rows.
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Expanded(child: Text(snp.name, style: context.text.titleSmall)),
+              if (_mayEdit || isAdmin) _menu(context),
+            ],
+          ),
+          const SizedBox(height: 6),
+          Wrap(spacing: 6, runSpacing: 4, children: _chips(context)),
+          if (snp.description.isNotEmpty)
             Padding(
-              padding: const EdgeInsets.only(top: 4),
+              padding: const EdgeInsets.only(top: 6),
               child: Text(
-                '${formatBytes(snp.size)} · '
-                'added ${DateFormat('dd.MM.yyyy').format(snp.created)}',
-                style: TextStyle(
-                  color: context.colours.onSurfaceVariant,
-                  fontSize: 12,
-                ),
+                snp.description,
+                style: TextStyle(color: context.colours.onSurfaceVariant),
               ),
             ),
-            if (upload != null)
-              _uploadProgress(context, upload!)
-            else if (!isTerminal(snp.status))
-              _progress(context),
-            if (upload == null && snp.status == SnpImportStatus.failed)
-              _failure(context),
-          ],
-        ),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '${formatBytes(snp.size)} · '
+              'added ${DateFormat('dd.MM.yyyy').format(snp.created)}',
+              style: TextStyle(
+                color: context.colours.onSurfaceVariant,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          if (upload != null)
+            _uploadProgress(context, upload!)
+          else if (!isTerminal(snp.status))
+            _progress(context),
+          if (upload == null && snp.status == SnpImportStatus.failed)
+            _failure(context),
+        ],
       ),
     );
   }
