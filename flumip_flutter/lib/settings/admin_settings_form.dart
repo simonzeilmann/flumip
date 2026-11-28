@@ -29,7 +29,11 @@ class AdminSettingsForm extends StatelessWidget {
     required this.onChanged,
     required this.onTestConnection,
     required this.onSendTestMail,
+    this.header,
   });
+
+  /// Shown above the first section: the usage overview, in the app.
+  final Widget? header;
 
   final SettingsForm form;
 
@@ -71,6 +75,7 @@ class AdminSettingsForm extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           spacing: 20,
           children: [
+            ?header,
             _storage(),
             _tools(),
             _mail(),

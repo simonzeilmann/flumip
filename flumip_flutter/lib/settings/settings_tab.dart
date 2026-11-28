@@ -10,6 +10,7 @@ import 'admin_settings_form.dart';
 import 'settings_access_views.dart';
 import 'public_save_warnings.dart';
 import 'settings_controller.dart';
+import 'usage_overview.dart';
 
 /// Server configuration, for whoever is allowed to see it.
 ///
@@ -91,6 +92,14 @@ class _SettingsTabState extends State<SettingsTab> {
           onChanged: () => setState(() {}),
           onTestConnection: _controller.refreshAuthStatus,
           onSendTestMail: _controller.sendTestMail,
+          header: _controller.hasUsage
+              ? UsageOverview(
+                  usage: _controller.usage,
+                  loading: _controller.usageLoading,
+                  error: _controller.usageError,
+                  onRefresh: _controller.refreshUsage,
+                )
+              : null,
         ),
         saveBar: true,
       ),

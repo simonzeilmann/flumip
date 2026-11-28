@@ -31,6 +31,7 @@ import 'package:flumip_server/src/generated/search_hit_dto.dart' as _ih1e1b1z;
 import 'package:flumip_server/src/generated/settings.dart' as _iycfx74a;
 import 'package:flumip_server/src/generated/snp.dart' as _icqkl7md;
 import 'package:flumip_server/src/generated/snp_usage_dto.dart' as _ivyy2rnq;
+import 'package:flumip_server/src/generated/usage_stats_dto.dart' as _irjgmug8;
 import 'package:flumip_server/src/generated/user_settings_dto.dart'
     as _i1xn1s97;
 import 'package:serverpod/serverpod.dart' as _is;
@@ -2098,6 +2099,37 @@ class _SettingsEndpoint {
                   _localCallContext.arguments,
                 )
                 as _ida.Future<_ifmlm0wl.AuthAdminStatusDto>);
+        return _localReturnValue;
+      } finally {
+        await _localUniqueSession.close();
+      }
+    });
+  }
+
+  _ida.Future<_irjgmug8.UsageStatsDto> getUsageStats(
+    _ist.TestSessionBuilder sessionBuilder,
+    String? password,
+  ) async {
+    return _ist.callAwaitableFunctionAndHandleExceptions(() async {
+      var _localUniqueSession =
+          (sessionBuilder as _ist.InternalTestSessionBuilder).internalBuild(
+            endpoint: 'settings',
+            method: 'getUsageStats',
+          );
+      try {
+        var _localCallContext = await _endpointDispatch.getMethodCallContext(
+          createSessionCallback: (_) => _localUniqueSession,
+          endpointPath: 'settings',
+          methodName: 'getUsageStats',
+          parameters: _ist.testObjectToJson({'password': password}),
+          serializationManager: _serializationManager,
+        );
+        var _localReturnValue =
+            await (_localCallContext.method.call(
+                  _localUniqueSession,
+                  _localCallContext.arguments,
+                )
+                as _ida.Future<_irjgmug8.UsageStatsDto>);
         return _localReturnValue;
       } finally {
         await _localUniqueSession.close();

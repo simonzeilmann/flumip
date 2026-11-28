@@ -1,0 +1,37 @@
+### What the server holds and how full its disks are, for the overview at the
+### top of the settings tab. No table — transport only. Administrators only, via
+### `SettingsEndpoint.getUsageStats`.
+###
+### Byte totals come from the `size` columns, not a walk of the disk, so the
+### panel opens instantly. They lag reality by design: a project's size is only
+### written when its run finishes.
+class: UsageStatsDto
+fields:
+  ### Identities that signed in through the identity provider.
+  signedInUsers: int
+  ### Visitors to a public instance (`AuthService.guestIssuer`).
+  guestUsers: int
+  ### Signed-in users and guests seen in the last 30 days.
+  activeUsers: int
+  ### Browser sessions that have not expired.
+  openSessions: int
+  projects: int
+  ### Runs going right now, and runs waiting for a free slot.
+  runningProjects: int
+  queuedProjects: int
+  failedProjects: int
+  ### Projects a public instance will delete automatically.
+  expiringProjects: int
+  projectBytes: int
+  ### Every SNP set, then split by where it came from.
+  snpSets: int
+  globalSnpSets: int
+  customSnpSets: int
+  ### Custom sets belonging to guests, which expire.
+  guestSnpSets: int
+  customSnpBytes: int
+  genomes: int
+  genomeBytes: int
+  ### One entry per file system the storage directories live on.
+  disks: List<DiskUsageDto>
+  collectedAt: DateTime

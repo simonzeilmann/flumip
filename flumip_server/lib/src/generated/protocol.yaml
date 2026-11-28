@@ -64,6 +64,7 @@ settings:
   - setSettingsPassword:
   - settingsPasswordIsDefault:
   - getAuthAdminStatus:
+  - getUsageStats:
   - sendTestMail:
 snp:
   - listSnpsForGenome:

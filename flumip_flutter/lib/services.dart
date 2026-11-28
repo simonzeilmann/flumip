@@ -353,6 +353,7 @@ void installServices({
     sendTestMail: (password, to) => client.settings.sendTestMail(password, to),
     signOut: () => authController.signOut(siteUrl),
     auth: authController,
+    loadUsage: (password) => client.settings.getUsageStats(password),
   );
 
   projectsController = ProjectsController(

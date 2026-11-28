@@ -944,6 +944,19 @@ class Endpoints extends _is.EndpointDispatch {
               (endpoints['settings'] as _ivmxe84z.SettingsEndpoint)
                   .getAuthAdminStatus(session, params['password']),
         ),
+        'getUsageStats': _is.MethodConnector(
+          name: 'getUsageStats',
+          params: {
+            'password': _is.ParameterDescription(
+              name: 'password',
+              type: _is.getType<String?>(),
+              nullable: true,
+            ),
+          },
+          call: (_is.Session session, Map<String, dynamic> params) async =>
+              (endpoints['settings'] as _ivmxe84z.SettingsEndpoint)
+                  .getUsageStats(session, params['password']),
+        ),
         'sendTestMail': _is.MethodConnector(
           name: 'sendTestMail',
           params: {

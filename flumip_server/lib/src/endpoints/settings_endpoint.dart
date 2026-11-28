@@ -10,6 +10,7 @@ import 'package:serverpod/server.dart';
 import '../generated/protocol.dart';
 import '../services/mail_service.dart';
 import '../services/settings_service.dart';
+import '../services/usage_service.dart';
 
 /// Endpoint for handling settings-related operations.
 ///
@@ -436,6 +437,20 @@ class SettingsEndpoint extends Endpoint {
       authorizationEndpoint: discovery?.authorizationEndpoint,
       tokenEndpoint: discovery?.tokenEndpoint,
     );
+  }
+
+  /// How many users, projects, SNP sets and genomes the server holds, and how
+  /// full the disks under the storage directories are.
+  ///
+  /// Gated like everything else here: user counts and paths are nobody else's
+  /// business.
+  ///
+  /// \param session The current session.
+  /// \param password The settings password, or null to rely on an admin session.
+  Future<UsageStatsDto> getUsageStats(Session session, String? password) async {
+    await settingsService.requireAdmin(session, password);
+    final settings = await settingsService.getSettings(session);
+    return UsageService().collect(session, settings);
   }
 
   /// Sends a test email so the SMTP configuration can be validated.

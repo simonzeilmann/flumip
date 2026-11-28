@@ -27,6 +27,7 @@ import 'package:flumip_client/src/protocol/search_hit_dto.dart' as _i8y6t52d;
 import 'package:flumip_client/src/protocol/settings.dart' as _ibile1le;
 import 'package:flumip_client/src/protocol/snp.dart' as _iumnx4id;
 import 'package:flumip_client/src/protocol/snp_usage_dto.dart' as _idqeum9a;
+import 'package:flumip_client/src/protocol/usage_stats_dto.dart' as _imwlvl1z;
 import 'package:flumip_client/src/protocol/user_settings_dto.dart' as _ikcb9gvb;
 import 'package:http/http.dart' as _i85jenna;
 import 'package:serverpod_client/serverpod_client.dart' as _isc;
@@ -861,6 +862,21 @@ class EndpointSettings extends _isc.EndpointRef {
     'getAuthAdminStatus',
     {'password': password},
   );
+
+  /// How many users, projects, SNP sets and genomes the server holds, and how
+  /// full the disks under the storage directories are.
+  ///
+  /// Gated like everything else here: user counts and paths are nobody else's
+  /// business.
+  ///
+  /// \param session The current session.
+  /// \param password The settings password, or null to rely on an admin session.
+  _ida.Future<_imwlvl1z.UsageStatsDto> getUsageStats(String? password) =>
+      caller.callServerEndpoint<_imwlvl1z.UsageStatsDto>(
+        'settings',
+        'getUsageStats',
+        {'password': password},
+      );
 
   /// Sends a test email so the SMTP configuration can be validated.
   ///

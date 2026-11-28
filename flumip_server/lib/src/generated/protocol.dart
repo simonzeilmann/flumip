@@ -27,6 +27,7 @@ import 'auth_flow.dart' as _iopq1986;
 import 'auth_session.dart' as _i1cqtl3u;
 import 'auth_user_dto.dart' as _i9fqmmja;
 import 'custom_snp_request_dto.dart' as _i50r13ns;
+import 'disk_usage_dto.dart' as _itfzuhb7;
 import 'exceptions/argument_exception.dart' as _ix5u8j9t;
 import 'exceptions/flumip_file_not_found_exception.dart' as _iua77lfj;
 import 'exceptions/GenomeExceptions/bed_creation_exception.dart' as _il9ya82w;
@@ -46,6 +47,7 @@ import 'settings.dart' as _ibmr8d9c;
 import 'snp.dart' as _ip0fcn2o;
 import 'snp_import_status.dart' as _iq9n7xnd;
 import 'snp_usage_dto.dart' as _i8stnodc;
+import 'usage_stats_dto.dart' as _ilbu8yd8;
 import 'user_settings_dto.dart' as _igo562ik;
 export 'auth_admin_status_dto.dart';
 export 'auth_api_token.dart';
@@ -54,6 +56,7 @@ export 'auth_flow.dart';
 export 'auth_session.dart';
 export 'auth_user_dto.dart';
 export 'custom_snp_request_dto.dart';
+export 'disk_usage_dto.dart';
 export 'exceptions/GenomeExceptions/bed_creation_exception.dart';
 export 'exceptions/argument_exception.dart';
 export 'exceptions/flumip_file_not_found_exception.dart';
@@ -73,6 +76,7 @@ export 'settings.dart';
 export 'snp.dart';
 export 'snp_import_status.dart';
 export 'snp_usage_dto.dart';
+export 'usage_stats_dto.dart';
 export 'user_settings_dto.dart';
 
 class Protocol extends _is.DatabaseSerializationManager
@@ -95,6 +99,7 @@ class Protocol extends _is.DatabaseSerializationManager
           _is.getType<_i1cqtl3u.AuthSession>,
           _is.getType<_i9fqmmja.AuthUserDto>,
           _is.getType<_i50r13ns.CustomSnpRequestDto>,
+          _is.getType<_itfzuhb7.DiskUsageDto>,
           _is.getType<_il9ya82w.BedCreationException>,
           _is.getType<_ix5u8j9t.ArgumentException>,
           _is.getType<_iua77lfj.FlumipFileNotFoundException>,
@@ -114,6 +119,7 @@ class Protocol extends _is.DatabaseSerializationManager
           _is.getType<_ip0fcn2o.Snp>,
           _is.getType<_iq9n7xnd.SnpImportStatus>,
           _is.getType<_i8stnodc.SnpUsageDto>,
+          _is.getType<_ilbu8yd8.UsageStatsDto>,
           _is.getType<_igo562ik.UserSettingsDto>,
           _is.getType<_ilu62sh8.AuthAdminStatusDto?>,
           _is.getType<_i1qrzley.AuthApiToken?>,
@@ -122,6 +128,7 @@ class Protocol extends _is.DatabaseSerializationManager
           _is.getType<_i1cqtl3u.AuthSession?>,
           _is.getType<_i9fqmmja.AuthUserDto?>,
           _is.getType<_i50r13ns.CustomSnpRequestDto?>,
+          _is.getType<_itfzuhb7.DiskUsageDto?>,
           _is.getType<_il9ya82w.BedCreationException?>,
           _is.getType<_ix5u8j9t.ArgumentException?>,
           _is.getType<_iua77lfj.FlumipFileNotFoundException?>,
@@ -141,9 +148,11 @@ class Protocol extends _is.DatabaseSerializationManager
           _is.getType<_ip0fcn2o.Snp?>,
           _is.getType<_iq9n7xnd.SnpImportStatus?>,
           _is.getType<_i8stnodc.SnpUsageDto?>,
+          _is.getType<_ilbu8yd8.UsageStatsDto?>,
           _is.getType<_igo562ik.UserSettingsDto?>,
           _is.getType<List<String>>,
           _is.getType<List<String>?>,
+          _is.getType<List<_itfzuhb7.DiskUsageDto>>,
           _is.getType<List<String>>,
           _is.getType<List<_iaw3nq06.ProjectFileDto>>,
           _is.getType<List<_i2jfp72f.Genome>>,
@@ -162,6 +171,7 @@ class Protocol extends _is.DatabaseSerializationManager
           'AuthSession',
           'AuthUserDto',
           'CustomSnpRequestDto',
+          'DiskUsageDto',
           'BedCreationException',
           'ArgumentException',
           'FlumipFileNotFoundException',
@@ -181,6 +191,7 @@ class Protocol extends _is.DatabaseSerializationManager
           'Snp',
           'SnpImportStatus',
           'SnpUsageDto',
+          'UsageStatsDto',
           'UserSettingsDto',
         ],
       );
@@ -1802,6 +1813,9 @@ class Protocol extends _is.DatabaseSerializationManager
     if (t == _i50r13ns.CustomSnpRequestDto) {
       return _i50r13ns.CustomSnpRequestDto.fromJson(data) as T;
     }
+    if (t == _itfzuhb7.DiskUsageDto) {
+      return _itfzuhb7.DiskUsageDto.fromJson(data) as T;
+    }
     if (t == _il9ya82w.BedCreationException) {
       return _il9ya82w.BedCreationException.fromJson(data) as T;
     }
@@ -1859,6 +1873,9 @@ class Protocol extends _is.DatabaseSerializationManager
     if (t == _i8stnodc.SnpUsageDto) {
       return _i8stnodc.SnpUsageDto.fromJson(data) as T;
     }
+    if (t == _ilbu8yd8.UsageStatsDto) {
+      return _ilbu8yd8.UsageStatsDto.fromJson(data) as T;
+    }
     if (t == _igo562ik.UserSettingsDto) {
       return _igo562ik.UserSettingsDto.fromJson(data) as T;
     }
@@ -1887,6 +1904,9 @@ class Protocol extends _is.DatabaseSerializationManager
               ? _i50r13ns.CustomSnpRequestDto.fromJson(data)
               : null)
           as T;
+    }
+    if (t == _is.getType<_itfzuhb7.DiskUsageDto?>()) {
+      return (data != null ? _itfzuhb7.DiskUsageDto.fromJson(data) : null) as T;
     }
     if (t == _is.getType<_il9ya82w.BedCreationException?>()) {
       return (data != null
@@ -1961,6 +1981,10 @@ class Protocol extends _is.DatabaseSerializationManager
     if (t == _is.getType<_i8stnodc.SnpUsageDto?>()) {
       return (data != null ? _i8stnodc.SnpUsageDto.fromJson(data) : null) as T;
     }
+    if (t == _is.getType<_ilbu8yd8.UsageStatsDto?>()) {
+      return (data != null ? _ilbu8yd8.UsageStatsDto.fromJson(data) : null)
+          as T;
+    }
     if (t == _is.getType<_igo562ik.UserSettingsDto?>()) {
       return (data != null ? _igo562ik.UserSettingsDto.fromJson(data) : null)
           as T;
@@ -1972,6 +1996,12 @@ class Protocol extends _is.DatabaseSerializationManager
       return (data != null
               ? (data as List).map((e) => deserialize<String>(e)).toList()
               : null)
+          as T;
+    }
+    if (t == List<_itfzuhb7.DiskUsageDto>) {
+      return (data as List)
+              .map((e) => deserialize<_itfzuhb7.DiskUsageDto>(e))
+              .toList()
           as T;
     }
     if (t == List<String>) {
@@ -2039,6 +2069,7 @@ class Protocol extends _is.DatabaseSerializationManager
       _i1cqtl3u.AuthSession => 'AuthSession',
       _i9fqmmja.AuthUserDto => 'AuthUserDto',
       _i50r13ns.CustomSnpRequestDto => 'CustomSnpRequestDto',
+      _itfzuhb7.DiskUsageDto => 'DiskUsageDto',
       _il9ya82w.BedCreationException => 'BedCreationException',
       _ix5u8j9t.ArgumentException => 'ArgumentException',
       _iua77lfj.FlumipFileNotFoundException => 'FlumipFileNotFoundException',
@@ -2058,6 +2089,7 @@ class Protocol extends _is.DatabaseSerializationManager
       _ip0fcn2o.Snp => 'Snp',
       _iq9n7xnd.SnpImportStatus => 'SnpImportStatus',
       _i8stnodc.SnpUsageDto => 'SnpUsageDto',
+      _ilbu8yd8.UsageStatsDto => 'UsageStatsDto',
       _igo562ik.UserSettingsDto => 'UserSettingsDto',
       _ => null,
     };
@@ -2087,6 +2119,8 @@ class Protocol extends _is.DatabaseSerializationManager
         return 'AuthUserDto';
       case _i50r13ns.CustomSnpRequestDto():
         return 'CustomSnpRequestDto';
+      case _itfzuhb7.DiskUsageDto():
+        return 'DiskUsageDto';
       case _il9ya82w.BedCreationException():
         return 'BedCreationException';
       case _ix5u8j9t.ArgumentException():
@@ -2125,6 +2159,8 @@ class Protocol extends _is.DatabaseSerializationManager
         return 'SnpImportStatus';
       case _i8stnodc.SnpUsageDto():
         return 'SnpUsageDto';
+      case _ilbu8yd8.UsageStatsDto():
+        return 'UsageStatsDto';
       case _igo562ik.UserSettingsDto():
         return 'UserSettingsDto';
     }
@@ -2161,6 +2197,9 @@ class Protocol extends _is.DatabaseSerializationManager
     }
     if (dataClassName == 'CustomSnpRequestDto') {
       return deserialize<_i50r13ns.CustomSnpRequestDto>(data['data']);
+    }
+    if (dataClassName == 'DiskUsageDto') {
+      return deserialize<_itfzuhb7.DiskUsageDto>(data['data']);
     }
     if (dataClassName == 'BedCreationException') {
       return deserialize<_il9ya82w.BedCreationException>(data['data']);
@@ -2218,6 +2257,9 @@ class Protocol extends _is.DatabaseSerializationManager
     }
     if (dataClassName == 'SnpUsageDto') {
       return deserialize<_i8stnodc.SnpUsageDto>(data['data']);
+    }
+    if (dataClassName == 'UsageStatsDto') {
+      return deserialize<_ilbu8yd8.UsageStatsDto>(data['data']);
     }
     if (dataClassName == 'UserSettingsDto') {
       return deserialize<_igo562ik.UserSettingsDto>(data['data']);

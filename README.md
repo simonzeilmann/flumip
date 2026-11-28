@@ -435,6 +435,11 @@ on your machine, for example `ssh -L 9082:localhost:9082 <host>`, then open
 `http://localhost:9082`. On `localhost`, the app takes any port other than 9082,
 8092 or 8082 for a `flutter run` and looks for a development server instead.
 
+**Disk space:** the **Usage** panel at the top of the Settings tab shows how full
+each disk under the storage directories is, and turns amber at 80 % used and red
+at 90 % or when less than 5 GB is left. A genome with its index needs about
+10 GB, a design run a few GB.
+
 **Back up** `/etc/flumip/` (it holds the only copy of the database password), the
 database volume `flumip_data`, and `/opt/flumip/projects` if the
 designs matter to you. The reference data under `/opt/flumip/data/genomes` can
@@ -483,6 +488,10 @@ that live in the environment, are in [docs/security.md](docs/security.md).
 sign-on is off, and only the administrator addresses while it is on. The
 password is stored hashed and the field is write-only: type a new one to change
 it, or leave it empty to keep it.
+
+Above the sections, a **Usage** panel shows how many users, projects, SNP sets
+and genomes the server holds, and how much room is left on the disks the storage
+directories live on, with a warning when one is filling up.
 
 | Section | What you set |
 | --- | --- |

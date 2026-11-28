@@ -1,0 +1,21 @@
+### One file system, and which of the storage directories live on it. No table.
+###
+### Directories that share a file system share one entry, so a single disk is
+### never shown three times and its free space never counted three times.
+class: DiskUsageDto
+fields:
+  ### Where the file system is mounted, e.g. `/` or `/opt/flumip/data`. Empty
+  ### when [error] is set.
+  mountPoint: String
+  ### Names of the storage directories on it, e.g. "Projects", "Genomes".
+  directories: List<String>
+  ### The configured path of each directory in [directories], in the same order.
+  paths: List<String>
+  totalBytes: int
+  usedBytes: int
+  ### What an unprivileged process can still write, which is what the server
+  ### is. Less than `totalBytes - usedBytes` on file systems that reserve
+  ### blocks for root.
+  availableBytes: int
+  ### Why nothing could be measured, e.g. the directory does not exist.
+  error: String?
