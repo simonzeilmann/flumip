@@ -1,3 +1,4 @@
+import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/auth/auth_controller.dart';
 import 'package:flumip_flutter/project/project_options_view.dart';
 import 'package:flumip_flutter/project/project_run_panel.dart';
@@ -36,6 +37,50 @@ Future<Harness> pumpTile(WidgetTester tester, Harness harness) async {
 }
 
 void main() {
+  testWidgets('⚠️ a newer copy the tile loads is handed to the list', (
+    tester,
+  ) async {
+    // The overview rebuilds rows from the list's copy. Without this hand-off
+    // a failed project generated again from its tile went back to reading
+    // "Failed" whenever its row was rebuilt.
+    final h = Harness(
+      project: projectFixture(
+        bedFileCreated: true,
+        completedIn: const Duration(minutes: 2),
+        error: 'mipgen exited with 1',
+      ),
+    );
+    final reported = <Project>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        home: Scaffold(
+          body: SingleChildScrollView(
+            child: ProjectTile(
+              project: h.project,
+              onDelete: () {},
+              controller: h.controller,
+              onProjectChanged: reported.add,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(reported, isEmpty);
+
+    final queued = projectFixture(bedFileCreated: true)
+      ..queuedAt = DateTime.utc(2026, 12, 1);
+    h.project = queued;
+    await h.controller.refresh();
+    await tester.pump();
+
+    expect(reported.length, 1);
+    expect(identical(reported.single, queued), isTrue);
+    expect(find.text('Queued'), findsOneWidget);
+    h.controller.dispose();
+  });
+
   testWidgets('a collapsed row says what the project is doing', (tester) async {
     final h = Harness();
     await pumpTile(tester, h);

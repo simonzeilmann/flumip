@@ -1,5 +1,8 @@
+import 'dart:async';
+
 import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/project/projects_controller.dart';
+import 'package:flumip_flutter/project/project_state.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -40,6 +43,9 @@ class Harness {
   List<FlumipUserDto> owners;
 
   Object? loadThrows;
+
+  /// Holds the next read until completed.
+  Completer<void>? loadGate;
   Object? deleteThrows;
   Object? ownerThrows;
   Object? departmentThrows;
@@ -54,7 +60,13 @@ class Harness {
     loadProjects: () async {
       calls.add('load');
       if (loadThrows != null) throw loadThrows!;
-      return projects;
+      // What the server says when the read is *sent*, delivered when the gate
+      // opens: an answer that is old news by the time it lands.
+      final answer = projects;
+      final gate = loadGate;
+      loadGate = null;
+      if (gate != null) await gate.future;
+      return answer;
     },
     deleteProject: (id) async {
       calls.add('delete $id');
@@ -424,6 +436,130 @@ void main() {
       // The list is unchanged, so the running project is still there and still
       // worth watching — but the timer must have been re-armed, not doubled.
       expect(h.controller.polling, isTrue);
+    });
+  });
+
+  group('⚠️ a tile\'s newer copy reaches the overview', () {
+    // Reported: a failed design generated again read "Failed" in the overview
+    // until its tile was opened. The tile knew it was queued; the list, which
+    // the row is rebuilt from, did not — and with nothing running in its copy
+    // it never re-read either.
+    Project failed() => projectFixture(id: 1)
+      ..bedFileCreated = true
+      ..completedIn = const Duration(minutes: 2)
+      ..error = 'mipgen exited with 1';
+
+    test('the list takes the copy and starts watching it', () async {
+      final h = Harness(projects: [failed(), projectFixture(id: 2)]);
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+      expect(h.controller.polling, isFalse);
+
+      final queued = projectFixture(id: 1)
+        ..bedFileCreated = true
+        ..queuedAt = DateTime.utc(2026, 12, 1);
+      h.controller.replace(queued);
+
+      final row = h.controller.projects!.firstWhere((p) => p.id == 1);
+      expect(identical(row, queued), isTrue);
+      expect(ProjectState.of(row), ProjectState.queued);
+      expect(h.controller.polling, isTrue);
+    });
+
+    test('⚠️ a read sent before the hand-off does not undo it', () async {
+      // The in-flight race: the list's poll leaves, Generate is pressed, the
+      // tile hands over "queued" — and then the poll's answer, from before the
+      // click, lands with "Failed".
+      final h = Harness(projects: [failed(), projectFixture(id: 2)]);
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      final gate = h.loadGate = Completer<void>();
+      final stale = h.controller.refresh();
+      final queued = projectFixture(id: 1)
+        ..bedFileCreated = true
+        ..queuedAt = DateTime.utc(2026, 12, 1);
+      h.controller.replace(queued);
+      gate.complete();
+      await stale;
+
+      final row = h.controller.projects!.firstWhere((p) => p.id == 1);
+      expect(ProjectState.of(row), ProjectState.queued);
+      expect(h.controller.polling, isTrue);
+    });
+
+    test('a read sent after the hand-off is believed again', () async {
+      // The override is for reads that could not have seen the change, not a
+      // pin: once the server has answered from after it, the server wins.
+      final h = Harness(projects: [failed()]);
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      h.controller.replace(
+        projectFixture(id: 1)
+          ..bedFileCreated = true
+          ..queuedAt = DateTime.utc(2026, 12, 1),
+      );
+      h.projects = [
+        projectFixture(id: 1)
+          ..bedFileCreated = true
+          ..completedIn = const Duration(minutes: 9),
+      ];
+      await h.controller.refresh();
+      // And a later read still is not overridden by the old hand-off.
+      await h.controller.refresh();
+
+      final row = h.controller.projects!.single;
+      expect(ProjectState.of(row), ProjectState.complete);
+    });
+
+    test('⚠️ an older read landing after a newer one is ignored', () async {
+      final h = Harness(projects: [failed()]);
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      final gate = h.loadGate = Completer<void>();
+      final older = h.controller.refresh();
+      h.projects = [
+        projectFixture(id: 1)
+          ..bedFileCreated = true
+          ..active = true,
+      ];
+      await h.controller.refresh();
+      gate.complete();
+      await older;
+
+      final row = h.controller.projects!.single;
+      expect(ProjectState.of(row), ProjectState.running);
+    });
+
+    test(
+      '⚠️ a read sent before a delete does not bring the row back',
+      () async {
+        final h = Harness(projects: [failed(), projectFixture(id: 2)]);
+        addTearDown(h.controller.dispose);
+        await h.controller.load();
+
+        final gate = h.loadGate = Completer<void>();
+        final stale = h.controller.refresh();
+        final deleting = h.controller.delete(1);
+        gate.complete();
+        await stale;
+
+        expect(h.controller.projects!.map((p) => p.id), [2]);
+        await deleting;
+        expect(h.controller.projects!.map((p) => p.id), [2]);
+      },
+    );
+
+    test('a project no longer in the list is not put back', () async {
+      final h = Harness(projects: [projectFixture(id: 2)]);
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      h.controller.replace(failed());
+
+      expect(h.controller.projects!.map((p) => p.id), [2]);
     });
   });
 

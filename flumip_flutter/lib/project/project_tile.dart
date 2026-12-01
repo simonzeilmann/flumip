@@ -46,6 +46,7 @@ class ProjectTile extends StatefulWidget {
     this.onOwnerChanged,
     this.assignableDepartments = const [],
     this.onDepartmentChanged,
+    this.onProjectChanged,
     this.initiallyExpanded = false,
     this.controller,
     this.serverConfig,
@@ -57,6 +58,17 @@ class ProjectTile extends StatefulWidget {
   /// what the `must_be_immutable` suppression was hiding. The controller holds
   /// the project it is showing; this is only the list's copy.
   final Project project;
+
+  /// Called with every newer copy of the project this tile loads, so the list
+  /// can keep its own.
+  ///
+  /// ⚠️ This is what the old mutable [project] did by accident, and dropping
+  /// it is what made the collapsed row lie. The list builds tiles from *its*
+  /// copy — after a scroll, or on coming back to the tab — and only re-reads
+  /// while its copy says something is running. So a failed project generated
+  /// again from the open tile went back to reading "Failed" the next time its
+  /// row was built, and stayed that way until somebody opened it.
+  final ValueChanged<Project>? onProjectChanged;
 
   final VoidCallback onDelete;
 
@@ -133,6 +145,8 @@ class _ProjectTileState extends State<ProjectTile> {
     super.didUpdateWidget(old);
     // The tab refetched the list; take its newer copy.
     if (!identical(old.project, widget.project)) {
+      // Not reported back: it came from the list.
+      _reported = widget.project;
       _controller.adopt(widget.project);
     }
     // ⚠️ A search result asking for a row that is already on screen. This tile is
@@ -157,7 +171,15 @@ class _ProjectTileState extends State<ProjectTile> {
     super.dispose();
   }
 
+  /// The copy last handed to [ProjectTile.onProjectChanged].
+  late Project _reported = widget.project;
+
   void _onChanged() {
+    final project = _controller.project;
+    if (!identical(project, _reported)) {
+      _reported = project;
+      widget.onProjectChanged?.call(project);
+    }
     if (mounted) setState(() {});
   }
 

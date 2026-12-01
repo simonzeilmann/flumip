@@ -56,6 +56,15 @@ class ProjectsController extends ChangeNotifier {
   bool _disposed = false;
   Timer? _timer;
 
+  /// Reads sent, and the newest one whose answer was used.
+  int _requests = 0;
+  int _applied = 0;
+
+  /// Changes made here rather than read from the server — a tile's newer copy,
+  /// a delete — numbered so a read can tell which it could not have seen.
+  int _changes = 0;
+  final Map<int, ({int at, Project? project})> _localChanges = {};
+
   /// How often the list re-reads itself while a design is running.
   ///
   /// ⚠️ The tile polls every three seconds, but only while it is *open*. The
@@ -106,15 +115,59 @@ class ProjectsController extends ChangeNotifier {
   }
 
   Future<void> refresh() async {
+    final request = ++_requests;
+    final startedAt = _changes;
     try {
       final projects = await _loadProjects();
-      _projects = _ordered(projects);
+      // ⚠️ A later read has already answered: this one is older news. Reads
+      // overlap whenever the poll fires during an action's own refresh, and
+      // nothing makes them come back in order.
+      if (request < _applied) return;
+      _applied = request;
+      _projects = _ordered(_withLocalChanges(projects, startedAt));
       _errorMessage = null;
     } catch (e) {
+      if (request < _applied) return;
       _errorMessage = describeError(e);
     }
     _notify();
     _rearm();
+  }
+
+  /// [fetched], with every change made here since [startedAt] laid over it.
+  ///
+  /// ⚠️ The race this closes: the list's read is sent, Generate is pressed on a
+  /// failed project, the tile hands over its "queued" copy — and then the read
+  /// that left *before* the click lands and puts "Failed" back. With nothing
+  /// running in that copy the poll stops, and the collapsed row keeps lying
+  /// until somebody opens it. A deleted row came back the same way for as long
+  /// as the server took to delete it.
+  List<Project> _withLocalChanges(List<Project> fetched, int startedAt) {
+    final newer = {
+      for (final MapEntry(key: id, value: change) in _localChanges.entries)
+        if (change.at > startedAt) id: change.project,
+    };
+    // Changes this read already saw are in its answer, and every read still
+    // in flight or yet to come started no earlier, so none needs them either.
+    _localChanges.removeWhere((_, change) => change.at <= startedAt);
+    if (newer.isEmpty) return fetched;
+
+    final current = {for (final p in _projects ?? const <Project>[]) p.id: p};
+    return [
+      for (final p in fetched)
+        if (!newer.containsKey(p.id))
+          p
+        else if (newer[p.id] != null)
+          // The copy the list holds now, not the one recorded: a later read
+          // may have replaced it with something newer still.
+          current[p.id] ?? newer[p.id]!,
+      // A deleted project is simply left out.
+    ];
+  }
+
+  /// Records a change made here, for [_withLocalChanges]. Null means removed.
+  void _recordChange(int id, Project? project) {
+    _localChanges[id] = (at: ++_changes, project: project);
   }
 
   /// Newest first, with [openProjectId] — if any — hoisted to the top.
@@ -149,6 +202,29 @@ class ProjectsController extends ChangeNotifier {
     _openProjectId = projectId;
     _projects = _ordered(_projects);
     _notify();
+  }
+
+  /// Takes a tile's newer copy of one project.
+  ///
+  /// ⚠️ Without this the list only ever held what its own last read said. A
+  /// tile that started a run, or watched one end, knew better — but the row is
+  /// rebuilt from this copy whenever it scrolls back into view, and [_rearm]
+  /// decides from it whether to keep reading at all. A failed project
+  /// generated again therefore read "Failed" in the overview, with no poll to
+  /// correct it, until its tile was opened.
+  ///
+  /// The poll is armed only if none is pending: an open tile hands over a new
+  /// copy every few seconds while it runs, and restarting the minute each time
+  /// would starve every other running row of its refresh.
+  void replace(Project project) {
+    final projects = _projects;
+    if (projects == null) return;
+    final index = projects.indexWhere((p) => p.id == project.id);
+    if (index < 0 || identical(projects[index], project)) return;
+    _projects = [...projects]..[index] = project;
+    _recordChange(project.id!, project);
+    _notify();
+    if (!(_timer?.isActive ?? false)) _rearm();
   }
 
   /// Schedules the next read of the list, or stops.
@@ -258,12 +334,14 @@ class ProjectsController extends ChangeNotifier {
     final before = _projects;
     _errorMessage = null;
     _projects = _projects?.where((p) => p.id != projectId).toList();
+    _recordChange(projectId, null);
     _notify();
 
     try {
       await _deleteProject(projectId);
       await refresh();
     } catch (e) {
+      _localChanges.remove(projectId);
       _projects = before;
       _errorMessage = describeError(e);
       _notify();

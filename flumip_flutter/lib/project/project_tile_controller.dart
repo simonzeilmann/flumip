@@ -96,6 +96,9 @@ class ProjectTileController extends ChangeNotifier {
   Timer? _timer;
   bool _disposed = false;
 
+  /// Reloads started; see [refresh].
+  int _reloads = 0;
+
   /// The run's progress file, re-read while the design is going.
   MipgenProgress _progress = const MipgenProgress.empty();
 
@@ -147,6 +150,13 @@ class ProjectTileController extends ChangeNotifier {
   Future<void> openIfNeeded() => _expanded ? refresh() : Future.value();
 
   Future<void> refresh() async {
+    // ⚠️ Only the newest reload may land. A poll tick sent just before
+    // Generate was pressed answers "Failed"; if it arrives after the reload
+    // Generate starts, the tile shows the failure again — and hands it to the
+    // list, which then stops polling. Later-started wins, because it cannot
+    // know less than an earlier one.
+    final reload = ++_reloads;
+    bool overtaken() => reload != _reloads || _disposed;
     try {
       final project = await _loadProject(_project.id!);
       final options = await _loadOptions(_project.options);
@@ -158,6 +168,7 @@ class ProjectTileController extends ChangeNotifier {
       if (_project.snp != null) {
         snp = await _loadSnp(_project.snp!);
       }
+      if (overtaken()) return;
 
       _project = project;
       _options = options;
@@ -170,6 +181,7 @@ class ProjectTileController extends ChangeNotifier {
       if (ProjectState.of(project).isRunning) await _refreshProgress();
       _rearm();
     } catch (e) {
+      if (overtaken()) return;
       // Stop the poll when the answer will not change. Without this, a project
       // that has stopped being ours mid-session — revoked session, ownership
       // reassigned — re-reports the same refusal for as long as the tile stays

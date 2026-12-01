@@ -190,6 +190,7 @@ class _ProjectsTabState extends State<ProjectsTab> {
                       _controller.setDepartment(project.id!, department),
                   onOwnerChanged: (ownerId) =>
                       _controller.setOwner(project.id!, ownerId),
+                  onProjectChanged: _controller.replace,
                 );
               },
             ),

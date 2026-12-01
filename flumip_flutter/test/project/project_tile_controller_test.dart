@@ -1,4 +1,7 @@
+import 'dart:async';
+
 import 'package:flumip_client/flumip_client.dart';
+import 'package:flumip_flutter/project/project_state.dart';
 import 'package:flumip_flutter/project/project_tile_controller.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -48,6 +51,9 @@ class Harness {
   bool expanded;
 
   Object? loadThrows;
+
+  /// Holds the next project read until completed.
+  Completer<void>? loadGate;
   Object? actionThrows;
   List<String> progress = const ['designing MIPs for BRCA1'];
   List<String> categories = const ['Homo sapiens'];
@@ -65,7 +71,13 @@ class Harness {
       loadProject: (id) async {
         calls.add('project $id');
         if (loadThrows != null) throw loadThrows!;
-        return project;
+        // The project as it was when the reload was sent, delivered when the
+        // gate opens.
+        final answer = project;
+        final gate = loadGate;
+        loadGate = null;
+        if (gate != null) await gate.future;
+        return answer;
       },
       loadOptions: (id) async {
         calls.add('options $id');
@@ -402,6 +414,35 @@ void main() {
 
       expect(h.messages.single, 'This SNP set is not ready');
     });
+  });
+
+  test('⚠️ a reload sent before Generate does not put "Failed" back', () async {
+    // A poll tick leaves, Generate is pressed and reloads, and the tick's
+    // answer from before the click lands last. It used to win: the tile read
+    // "Failed" again and handed that to the list.
+    final h = Harness(
+      project: projectFixture(
+        bedFileCreated: true,
+        completedIn: const Duration(minutes: 2),
+        error: 'mipgen exited with 1',
+      ),
+      expanded: true,
+    );
+    addTearDown(h.controller.dispose);
+    await h.controller.refresh();
+
+    final gate = h.loadGate = Completer<void>();
+    final tick = h.controller.refresh();
+    h.project = projectFixture(bedFileCreated: true)
+      ..queuedAt = DateTime.utc(2026, 12, 1);
+    await h.controller.generateMips();
+    await pumpEventQueue();
+    expect(ProjectState.of(h.controller.project), ProjectState.queued);
+
+    gate.complete();
+    await tick;
+
+    expect(ProjectState.of(h.controller.project), ProjectState.queued);
   });
 
   group('the genes', () {
