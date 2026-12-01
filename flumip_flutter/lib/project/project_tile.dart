@@ -489,6 +489,7 @@ class _ProjectTileState extends State<ProjectTile> {
       onShowUcscTrackFile: () => showUcscTrackFileDialog(context, project.id!),
       onShowDesignLog: () => showDesignLogDialog(context, project.id!),
       onShowDownloads: () => showProjectDownloadsDialog(context, project.id!),
+      onDownloadRunLog: () => downloadRunLog(context, project.id!),
     );
   }
 }

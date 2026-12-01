@@ -984,7 +984,7 @@ class MipgenService {
         final reason = await _lastWordsOf(settings, project);
         project.error = reason.isEmpty
             ? "MIP generation failed, and mipgen said nothing about why. "
-                  "Check $mipgenLogName in this project's files."
+                  "Download $mipgenLogName from this project to see what happened."
             : "MIP generation failed: $reason";
       } else {
         project.size = await fileService.getDirSize(
@@ -1010,7 +1010,7 @@ class MipgenService {
           // run broke rather than the input being wrong.
           project.error =
               "$problem Generate the MIPs again; if it fails the same way, "
-              "send $mipgenLogName from this project's files to your "
+              "download $mipgenLogName from this project and send it to your "
               "administrator.";
         } else {
           // ⚠️ Its own try, and that is the whole point. The MIPs are on disk by

@@ -80,6 +80,7 @@ Future<Calls> pumpPanel(
               onShowUcscTrackFile: () => calls.pressed.add('track-file'),
               onShowDesignLog: () => calls.pressed.add('log'),
               onShowDownloads: () => calls.pressed.add('downloads'),
+              onDownloadRunLog: () => calls.pressed.add('run-log'),
             ),
           ),
         ),
@@ -280,6 +281,23 @@ void main() {
       expect(find.text('MIPs result'), findsNothing);
       expect(find.text('Download'), findsNothing);
     });
+
+    testWidgets(
+      '⚠️ a failure offers mipgen.log, the file its message says to send',
+      (tester) async {
+        // The message tells people to send mipgen.log to their administrator,
+        // and a failed project used to have no way to hand it over: the only
+        // Download button belonged to a successful run.
+        final calls = await pumpPanel(
+          tester,
+          done(error: 'mipgen exited with 1'),
+        );
+
+        await tester.tap(find.text('Download mipgen.log'));
+        await tester.tap(find.text('All files'));
+        expect(calls.pressed, ['run-log', 'downloads']);
+      },
+    );
 
     testWidgets('a failure can be run again', (tester) async {
       // The server's own message says to generate again, and allows it; the

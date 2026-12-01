@@ -36,6 +36,7 @@ class ProjectRunPanel extends StatelessWidget {
     required this.onShowUcscTrackFile,
     required this.onShowDesignLog,
     required this.onShowDownloads,
+    required this.onDownloadRunLog,
   });
 
   final Project project;
@@ -58,6 +59,10 @@ class ProjectRunPanel extends StatelessWidget {
   final VoidCallback onShowUcscTrackFile;
   final VoidCallback onShowDesignLog;
   final VoidCallback onShowDownloads;
+
+  /// Saves mipgen's own output — the file a failure message tells people to
+  /// send to their administrator.
+  final VoidCallback onDownloadRunLog;
 
   /// How long the current run has been going.
   ///
@@ -86,8 +91,7 @@ class ProjectRunPanel extends StatelessWidget {
       spacing: 16,
       children: [
         // First, so the reason reads before the button that retries.
-        if (state == ProjectState.failed)
-          ErrorBanner('The design failed: ${project.error}'),
+        if (state == ProjectState.failed) _failureSection(),
         if (idle) _BedFileStep(project: project, onCreate: onCreateBedFile),
         if (project.bedFileCreated && idle) _startSection(context),
         if (state == ProjectState.queued)
@@ -101,6 +105,35 @@ class ProjectRunPanel extends StatelessWidget {
       ],
     );
   }
+
+  /// Why the run failed, and the files that say more.
+  ///
+  /// ⚠️ The buttons are the point. The server's message tells people to send
+  /// mipgen.log to their administrator, and the only way to reach that file
+  /// used to be the Download button of a *successful* run — so the advice
+  /// pointed at something a failed project had no way to hand over.
+  Widget _failureSection() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    spacing: 8,
+    children: [
+      ErrorBanner('The design failed: ${project.error}'),
+      Wrap(
+        spacing: 8,
+        runSpacing: 8,
+        children: [
+          OutlinedButton.icon(
+            onPressed: onDownloadRunLog,
+            icon: const Icon(Icons.download, size: 18),
+            label: const Text('Download $runLogName'),
+          ),
+          TextButton(
+            onPressed: onShowDownloads,
+            child: const Text('All files'),
+          ),
+        ],
+      ),
+    ],
+  );
 
   /// The switches that change how the run behaves, and the button that starts it.
   Widget _startSection(BuildContext context) {

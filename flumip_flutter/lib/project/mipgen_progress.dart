@@ -2,6 +2,12 @@ import 'package:material_ui/material_ui.dart';
 
 import '../ui/theme.dart';
 
+/// The file mipgen writes everything it says into.
+///
+/// ⚠️ Must match `mipgenLogName` in the server's `mipgen_service.dart`; the
+/// failure messages written there name this file.
+const runLogName = 'mipgen.log';
+
 /// What a MIP design run is doing right now, read out of its progress file.
 ///
 /// mipgen writes a `.progress.txt` as it works. Until now the only way to see it

@@ -194,6 +194,32 @@ void downloadProjectFile(int projectId, String fileName) {
   );
 }
 
+/// Downloads [runLogName], or says why there is none.
+///
+/// Listed first rather than linked blind: a run that could not start never
+/// wrote one, and a bare link would land the user on the download route's 404
+/// page instead of a sentence.
+Future<void> downloadRunLog(BuildContext context, int projectId) async {
+  final List<ProjectFileDto> files;
+  try {
+    files = await client.file.listProjectFiles(projectId);
+  } catch (e) {
+    if (!context.mounted) return;
+    _say(context, 'Could not look for $runLogName: ${describeError(e)}');
+    return;
+  }
+  if (!context.mounted) return;
+  if (!files.any((f) => f.name == runLogName)) {
+    _say(
+      context,
+      'This run left no $runLogName: it stopped before mipgen started. '
+      'The message above is all there is.',
+    );
+    return;
+  }
+  downloadProjectFile(projectId, runLogName);
+}
+
 Future<void> showProjectDownloadsDialog(
   BuildContext context,
   int projectId,
