@@ -35,7 +35,7 @@ class OidcDiscovery {
     required String expectedIssuer,
   }) {
     final issuer = _requireString(json, 'issuer');
-    if (_normalise(issuer) != _normalise(expectedIssuer)) {
+    if (normaliseIssuer(issuer) != normaliseIssuer(expectedIssuer)) {
       throw FormatException(
         'The discovery document declares issuer "$issuer" but was fetched for '
         '"$expectedIssuer". Check the issuer setting for a typo or a stray '
@@ -64,7 +64,14 @@ class OidcDiscovery {
     return value;
   }
 
-  static String _normalise(String issuer) {
+  /// [issuer] without surrounding whitespace and trailing slashes.
+  ///
+  /// The one comparison form for issuers. The configuration stores its issuer
+  /// stripped (see `AuthConfig.resolve`), while a provider such as Authentik or
+  /// Auth0 declares — and puts in every token's `iss` — the same URL with a
+  /// slash. Every check of a provider's issuer against the configured one goes
+  /// through this, or a correctly configured provider is refused.
+  static String normaliseIssuer(String issuer) {
     var result = issuer.trim();
     while (result.endsWith('/')) {
       result = result.substring(0, result.length - 1);

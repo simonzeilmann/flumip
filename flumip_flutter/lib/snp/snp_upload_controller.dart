@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'package:flumip_client/flumip_client.dart';
+import 'package:flumip_flutter/error_text.dart';
 import 'package:flumip_flutter/snp/picked_file.dart';
 import 'package:flumip_flutter/snp/snp_transport.dart';
 import 'package:flutter/foundation.dart';
@@ -21,6 +23,12 @@ class UploadJob {
   String? error;
 
   bool cancelled = false;
+
+  /// Set once every byte has been sent and the server is being told so.
+  ///
+  /// ⚠️ There is nothing left to cancel by then: the PUTs have completed, and
+  /// aborting a finished XHR does nothing. The tile hides its Cancel button.
+  bool finishing = false;
 
   double? get fraction => total <= 0 ? null : (sent / total).clamp(0.0, 1.0);
 }
@@ -82,19 +90,43 @@ class SnpUploadController extends ChangeNotifier {
         notifyListeners();
         await _send(snpId, job, tbi, base: vcf.size);
       }
-      await _finish(snpId);
+      job.finishing = true;
+      _cancels.remove(snpId);
+      notifyListeners();
+      try {
+        await _finish(snpId);
+      } catch (e) {
+        // ⚠️ `finishUpload` indexes the VCF inside the call — tabix on a big file
+        // takes minutes — and the client gives up on any call after 20 s. The
+        // bytes are all on the server by now, so a call that merely timed out
+        // or lost its connection has not failed: the server is still working,
+        // and the row's own status (which the section polls) will say how it
+        // ends. Only a refusal the server actually sent is this job's to report.
+        if (!_isStillWorking(e)) rethrow;
+      }
       _jobs.remove(snpId);
       _cancels.remove(snpId);
     } on SnpUploadCancelled {
       job.cancelled = true;
       job.error = 'Cancelled.';
     } catch (e) {
-      job.error = e.toString();
+      job.error = job.finishing ? describeError(e) : e.toString();
     } finally {
       _cancels.remove(snpId);
       notifyListeners();
     }
   }
+
+  /// Whether a failed `finishUpload` call says nothing about the upload itself:
+  /// the answer never came back, rather than the server refusing.
+  ///
+  /// A gateway timeout counts too — a proxy in front of the server gives up long
+  /// before tabix does.
+  static bool _isStillWorking(Object e) =>
+      e is TimeoutException ||
+      e is ServerpodClientNetworkException ||
+      (e is ServerpodClientHttpException &&
+          (e.statusCode == 502 || e.statusCode == 504));
 
   Future<void> _send(
     int snpId,

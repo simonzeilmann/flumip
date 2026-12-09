@@ -382,7 +382,7 @@ server {
 
     location / {
         proxy_pass http://127.0.0.1:9082;
-        proxy_set_header Host $host;
+        proxy_set_header Host $http_host;   # not $host, which drops a non-default port
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
@@ -406,8 +406,11 @@ outside the machine. Serverpod always starts the API (9080) and Insights (9081)
 servers too, on every address, and cannot be told otherwise; the app never uses
 either, and `setup-flumip.sh` firewalls both to this machine. Firewall 9082 too
 once the proxy is in place. The proxy has to pass the original host on
-(`proxy_set_header Host $host;` above) or `FLUMIP_PUBLIC_URL` has to be set:
-FLUMIP refuses browser requests that do not come from its own address.
+(`proxy_set_header Host $http_host;` above) or `FLUMIP_PUBLIC_URL` has to be set:
+FLUMIP refuses browser requests that do not come from its own address. Use
+`$http_host` rather than nginx's `$host`: `$host` drops the port, so behind an
+address such as `https://mips.example.org:8443` every request would be refused
+as coming from another site.
 
 Then re-run `setup-flumip.sh` with `--host` set to the public domain, so the
 server advertises the right URL. If you use single sign-on, also set
@@ -459,15 +462,16 @@ only the software and keeps everything that cannot be downloaded again:
 
 | | Removed by default | Kept unless you pass |
 | --- | --- | --- |
-| Service and build | `flumip` unit, `/var/www/flumip`, the `flumip-firewall` unit and its rules | |
+| Service and build | `flumip` unit, `/var/www/flumip`, the `flumip-firewall` unit and its rules; the `pocket-id` unit and `/opt/pocket-id`, if `--pocket-id` installed them | |
 | MIPGEN | `/opt/flumip/MIPGEN` and `/opt/flumip/tools` (`--keep-mipgen` to keep them) | |
 | Database | | `--database`: the `flumip_postgres` container, its volume `flumip_data`, and `/etc/flumip/{passwords.yaml,setup.conf,flumip.env,initial-settings-password.env}` |
 | Projects | | `--projects`: `/opt/flumip/projects` |
 | Genomes | | `--genomes`: `/opt/flumip/data/genomes`, bwa indexes included |
 | Custom SNP sets | | `--custom-snps`: `/opt/flumip/data/custom_snp` |
+| Pocket ID's data | | `--pocket-id-data`: `/var/lib/pocket-id` (its users, passkeys and signing keys), `/etc/flumip/pocket-id.env` and the `pocket-id` user. Every administrator has to be set up again, with a new passkey |
 | Packages | | `--packages`: `bwa`, `samtools`, `tabix`, `trf` |
 
-`--purge` stands for the four data switches. A database connected with
+`--purge` stands for all five data switches, `--pocket-id-data` included. A database connected with
 `--db existing` is never dropped. If another FLUMIP service is on the machine (a
 `flumip_<name>` unit, such as one from an older installer), MIPGEN stays and the
 shared `/opt/flumip` data cannot be deleted while it is there. Reinstalling after a default uninstall

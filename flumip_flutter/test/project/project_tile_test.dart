@@ -5,6 +5,7 @@ import 'package:flumip_flutter/project/project_run_panel.dart';
 import 'package:flumip_flutter/project/project_tile.dart';
 import 'package:flumip_flutter/ui/theme.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'project_run_panel_test.dart' show projectFixture;
@@ -265,6 +266,137 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(ProjectOptionsView), findsOneWidget);
+    h.controller.dispose();
+  });
+
+  testWidgets('⚠️ a project revealed again after being closed opens again', (
+    tester,
+  ) async {
+    // The second search hit for the same project changed nothing the tile
+    // watched — the flag was already true — so a tile the user had closed
+    // stayed shut. The list's reveal serial is what changes now.
+    final h = Harness();
+    final toggled = <bool>[];
+
+    Widget tile(int serial) => MaterialApp(
+      theme: buildAppTheme(),
+      home: Scaffold(
+        body: SingleChildScrollView(
+          child: ProjectTile(
+            key: ValueKey(h.project.id),
+            project: h.project,
+            onDelete: () {},
+            initiallyExpanded: true,
+            revealSerial: serial,
+            onToggled: toggled.add,
+            controller: h.controller,
+          ),
+        ),
+      ),
+    );
+
+    tester.view.physicalSize = const Size(1400, 1200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(tile(1));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Open project'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Close project'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProjectOptionsView), findsNothing);
+    expect(toggled, [true, false], reason: 'the list hears what the user did');
+
+    await tester.pumpWidget(tile(2));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ProjectOptionsView), findsOneWidget);
+    h.controller.dispose();
+  });
+
+  group('⚠️ when the browser refuses the clipboard', () {
+    // The write comes a round trip after the click, and Safari — Firefox
+    // when slow — no longer counts it as the user's. It threw, uncaught, and
+    // after "Reset link" the old link was gone with no new one to hand.
+    setUp(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              throw PlatformException(code: 'NotAllowedError');
+            }
+            return null;
+          });
+    });
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, null);
+    });
+
+    bool shows(String suffix) => find
+        .byWidgetPredicate(
+          (w) => w is SelectableText && (w.data ?? '').endsWith(suffix),
+        )
+        .evaluate()
+        .isNotEmpty;
+
+    testWidgets('"Copy link" shows the link to copy by hand', (tester) async {
+      final h = Harness(expanded: true);
+      await pumpTile(tester, h);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Copy link'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(shows('/#/p/tok'), isTrue);
+      h.controller.dispose();
+    });
+
+    testWidgets('"Reset link" shows the new one and says the old is gone', (
+      tester,
+    ) async {
+      final h = Harness(expanded: true);
+      await pumpTile(tester, h);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Reset link'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(TextButton, 'Reset link').last);
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      expect(shows('/#/p/new-tok'), isTrue);
+      expect(find.textContaining('old link no longer works'), findsOneWidget);
+      h.controller.dispose();
+    });
+  });
+
+  testWidgets('⚠️ a refused SNP choice is not left showing in the picker', (
+    tester,
+  ) async {
+    // The dropdown keeps its own value, so the set the server turned down
+    // stayed on screen as if it had been taken.
+    final h =
+        Harness(project: projectFixture(genome: 3, snp: 9), expanded: true)
+          ..snps = [
+            snpFixture(id: 9, name: 'Set A'),
+            snpFixture(id: 4, name: 'Set B'),
+          ];
+    await pumpTile(tester, h);
+    await tester.pumpAndSettle();
+    h.actionThrows = Exception('not ready');
+
+    await tester.tap(find.text('Set A'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Set B').last);
+    await tester.pumpAndSettle();
+
+    expect(h.calls, contains('setSnp 4'));
+    final field = tester.state<FormFieldState<Snp?>>(
+      find.byType(DropdownButtonFormField<Snp?>),
+    );
+    expect(field.value?.id, 9);
     h.controller.dispose();
   });
 

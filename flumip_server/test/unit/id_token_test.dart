@@ -164,6 +164,22 @@ void main() {
       );
     });
 
+    test('accepts an iss with the trailing slash the configuration lacks', () {
+      // Authentik and Auth0 put `https://idp/.../` in `iss`; the configured
+      // issuer is stored with its trailing slashes stripped.
+      final parsed = IdTokenClaims.parse(
+        unsignedJwt(claims(issuer: 'https://idp.example.org/')),
+      );
+      expect(() => validate(parsed), returnsNormally);
+    });
+
+    test('a trailing slash does not widen the match to another path', () {
+      final parsed = IdTokenClaims.parse(
+        unsignedJwt(claims(issuer: 'https://idp.example.org/other/')),
+      );
+      expect(() => validate(parsed), throwsA(isA<FormatException>()));
+    });
+
     test('rejects an audience that is not this client, as a string', () {
       final parsed = IdTokenClaims.parse(
         unsignedJwt(claims(audience: 'someone-else')),

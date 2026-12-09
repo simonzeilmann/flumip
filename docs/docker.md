@@ -252,7 +252,7 @@ connecting as `postgres`; updating changes nothing about that. To move it over,
 between designs, in the directory with the install files:
 
 ```bash
-docker compose up -d          # with the new compose file, so postgres sees FLUMIP_DB_PASSWORD
+docker compose up -d --wait postgres   # with the new compose file, so postgres sees FLUMIP_DB_PASSWORD
 docker compose stop flumip
 docker compose exec -T postgres psql -U postgres -d flumip -v ON_ERROR_STOP=1 <<'SQL'
 \getenv pw FLUMIP_DB_PASSWORD
@@ -345,12 +345,15 @@ the directory with the Docker install files:
 
    ```bash
    docker compose build
-   docker compose up -d postgres
+   docker compose up -d --wait postgres
    docker compose exec -T postgres pg_restore -U postgres --role=flumip -d flumip --no-owner --clean --if-exists < flumip.dump
    docker compose up -d
    ```
 
-   `--role=flumip` makes the restored tables belong to `flumip`, the role the
+   `--wait` returns once PostgreSQL passes its health check: on a new volume
+   it first initialises the database on a temporary server, which a restore
+   started any sooner can reach and be cut off by. `--role=flumip` makes the
+   restored tables belong to `flumip`, the role the
    new install connects as (see [Database role](#database-role)). The settings
    password is the old install's: the one `init-env.sh` printed applies only to
    an empty database.

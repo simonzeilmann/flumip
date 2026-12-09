@@ -200,6 +200,37 @@ void main() {
       ], reason: "A's answer must not land in B's list");
     });
 
+    test('⚠️ a late failure for a closed category is discarded too', () async {
+      // The success path had the guard and the catch did not, so A's error
+      // stopped B's spinner and sat over B's list.
+      final gate = Completer<List<Genome>>();
+      final bGate = Completer<List<Genome>>();
+      final controller = GenomeController(
+        loadCategories: () async => const ['A', 'B'],
+        loadGenomes: (category) => category == 'A' ? gate.future : bGate.future,
+        loadGenome: (id) async => genomeFixture(),
+        indexGenome: (id) async {},
+        deleteIndex: (id) async {},
+        updateGenome: (id, g) async {},
+        scanForGenomes: () async {},
+        recheckSnpSets: () async {},
+      );
+      addTearDown(controller.dispose);
+
+      controller.toggleCategory('A');
+      controller.toggleCategory('B');
+      gate.completeError(Exception('A refused'));
+      await pumpEventQueue();
+
+      expect(controller.railError, isNull);
+      expect(controller.loadingCategory, 'B', reason: "B's spinner stays up");
+
+      bGate.complete([genomeFixture(id: 9, name: 'other')]);
+      await pumpEventQueue();
+      expect(controller.loadingCategory, isNull);
+      expect(controller.genomes.single.name, 'other');
+    });
+
     test('a failed genome list is reported and stops the spinner', () async {
       final h = Harness()..genomesThrows = Exception('refused');
 
@@ -607,5 +638,78 @@ void main() {
     h.controller.dispose();
 
     await expectLater(pending, completes);
+  });
+
+  group('⚠️ a late read of the selected genome', () {
+    // Every read awaits a round trip, and an index being built is polled every
+    // two seconds — so the answer for an earlier selection can land after the
+    // selection has changed.
+    late Map<int, Completer<Genome>> gates;
+    late GenomeController controller;
+
+    setUp(() {
+      gates = {};
+      controller = GenomeController(
+        loadCategories: () async => const ['A'],
+        loadGenomes: (category) async => const [],
+        loadGenome: (id) {
+          final gate = Completer<Genome>();
+          gates[id] = gate;
+          return gate.future;
+        },
+        indexGenome: (id) async {},
+        deleteIndex: (id) async {},
+        updateGenome: (id, g) async {},
+        scanForGenomes: () async {},
+        recheckSnpSets: () async {},
+      );
+      addTearDown(controller.dispose);
+    });
+
+    test('does not reopen the pane after Back', () async {
+      controller.selectGenome(genomeFixture(id: 1, indexing: true));
+      controller.clearSelection();
+
+      gates[1]!.complete(genomeFixture(id: 1, indexing: true));
+      await pumpEventQueue();
+
+      expect(controller.selectedGenome, isNull);
+      expect(controller.polling, isFalse);
+    });
+
+    test('nor reports an error over a closed pane', () async {
+      controller.selectGenome(genomeFixture(id: 1));
+      controller.clearSelection();
+
+      gates[1]!.completeError(Exception('gone'));
+      await pumpEventQueue();
+
+      expect(controller.detailError, isNull);
+      expect(controller.polling, isFalse);
+    });
+
+    test('does not replace a newer selection', () async {
+      controller.selectGenome(genomeFixture(id: 1, name: 'A'));
+      final a = gates[1]!;
+      controller.selectGenome(genomeFixture(id: 2, name: 'B'));
+      gates[2]!.complete(genomeFixture(id: 2, name: 'B'));
+      await pumpEventQueue();
+
+      a.complete(genomeFixture(id: 1, name: 'A'));
+      await pumpEventQueue();
+
+      expect(controller.selectedGenome!.name, 'B');
+    });
+
+    test('nor does a search result that arrives after a click', () async {
+      final reveal = controller.revealGenome(1, null);
+      controller.selectGenome(genomeFixture(id: 2, name: 'B'));
+      gates[2]!.complete(genomeFixture(id: 2, name: 'B'));
+      gates[1]!.complete(genomeFixture(id: 1, name: 'A'));
+      await reveal;
+      await pumpEventQueue();
+
+      expect(controller.selectedGenome!.name, 'B');
+    });
   });
 }

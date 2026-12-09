@@ -143,6 +143,53 @@ void main() {
     expect(opened.map((h) => h.id), [1]);
   });
 
+  testWidgets('⚠️ Enter does not open a hit for the previous query', (
+    tester,
+  ) async {
+    // The previous query's hits stay on screen while the next is in flight,
+    // and Enter used to open the first of them.
+    final h = Harness(hits: [hitFixture(id: 1, name: 'for brca')]);
+    final opened = await pumpDialog(tester, h);
+    await type(tester, 'brca');
+
+    h.gate = Completer<void>();
+    h.hits = [hitFixture(id: 2, name: 'for brca2')];
+    await tester.enterText(find.byType(TextField), 'brca2');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.text('for brca'), findsOneWidget, reason: 'still on screen');
+
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(opened, isEmpty);
+
+    h.gate!.complete();
+    await tester.pumpAndSettle();
+    // Submitting dropped the keyboard; bring it back for the second Enter.
+    await tester.showKeyboard(find.byType(TextField));
+    await tester.testTextInput.receiveAction(TextInputAction.search);
+    await tester.pumpAndSettle();
+    expect(opened.map((h) => h.id), [2]);
+  });
+
+  testWidgets('⚠️ no progress bar once back on a cached query', (tester) async {
+    final h = Harness(hits: [hitFixture(name: 'BRCA panel')]);
+    await pumpDialog(tester, h);
+    await type(tester, 'brca');
+
+    h.gate = Completer<void>();
+    await tester.enterText(find.byType(TextField), 'brca p');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(LinearProgressIndicator), findsOneWidget);
+
+    await tester.enterText(find.byType(TextField), 'brca');
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+
+    h.gate!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byType(LinearProgressIndicator), findsNothing);
+  });
+
   testWidgets('submitting with nothing found opens nothing', (tester) async {
     final h = Harness(hits: const []);
     final opened = await pumpDialog(tester, h);

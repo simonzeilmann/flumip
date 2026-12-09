@@ -124,13 +124,26 @@ class GenomeController extends ChangeNotifier {
       _loadingCategory = null;
       _railError = null;
     } catch (e) {
+      // The same guard as above: a failure for a category already left must
+      // not stop the new one's spinner or put its error over the new list.
+      if (_expandedCategory != category) return;
       _loadingCategory = null;
       _railError = describeError(e);
     }
     _notify();
   }
 
+  /// Bumped whenever the selection changes, so an answer fetched for an earlier
+  /// one can tell it is stale.
+  ///
+  /// ⚠️ Every read of the selected genome awaits a round trip, and the poll runs
+  /// one every two seconds while an index is built. Without this, Back pressed
+  /// mid-read reopened the pane when the answer landed, and clicking genome B
+  /// while A's read was in flight could leave the pane showing A.
+  int _selection = 0;
+
   void selectGenome(Genome genome) {
+    _selection++;
     _chosen = true;
     _selectedGenome = genome;
     _detailError = null;
@@ -151,16 +164,20 @@ class GenomeController extends ChangeNotifier {
   /// *closes* the rail — the opposite of what revealing wants.
   Future<void> revealGenome(int genomeId, String? category) async {
     _chosen = true;
+    final selection = ++_selection;
     if (category != null && _expandedCategory != category) {
       unawaited(toggleCategory(category));
     }
     try {
-      _selectedGenome = await _loadGenome(genomeId);
+      final genome = await _loadGenome(genomeId);
+      if (selection != _selection) return;
+      _selectedGenome = genome;
       _detailError = null;
       _failures = 0;
       _notify();
       _rearm();
     } catch (e) {
+      if (selection != _selection) return;
       _detailError = describeError(e);
       _notify();
     }
@@ -191,6 +208,7 @@ class GenomeController extends ChangeNotifier {
 
   /// Drops the selection and stops the poll. The narrow layout's back button.
   void clearSelection() {
+    _selection++;
     _selectedGenome = null;
     _timer?.cancel();
     _timer = null;
@@ -204,8 +222,12 @@ class GenomeController extends ChangeNotifier {
   Future<void> refreshSelected({bool quiet = false}) async {
     final id = _selectedGenome?.id;
     if (id == null) return;
+    final selection = _selection;
     try {
       final genome = await _loadGenome(id);
+      // Another genome was chosen, or the pane closed, while this was in
+      // flight. Whatever replaced it has its own read; this one goes away.
+      if (selection != _selection) return;
       // The user started a change while this was in flight; theirs wins.
       if (_mutating) return;
       _detailError = null;
@@ -214,6 +236,7 @@ class GenomeController extends ChangeNotifier {
       _notify();
       _rearm();
     } catch (e) {
+      if (selection != _selection) return;
       _failures++;
       if (!quiet) _detailError = describeError(e);
       _notify();

@@ -1,6 +1,7 @@
 import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/error_text.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
 
 /// Pure tests: no widgets, no client, no browser.
 void main() {
@@ -39,6 +40,24 @@ void main() {
         describeError(BedCreationException(message: 'No genes')),
         'No genes',
       );
+    });
+
+    test('a package:http failure reads as a sentence, not a class name', () {
+      // What the entry notice used to show a visitor: "ClientException:
+      // XMLHttpRequest error., uri=https://…/auth/guest".
+      final network = http.ClientException(
+        'XMLHttpRequest error.',
+        Uri.parse('https://flumip.example/auth/guest'),
+      );
+      expect(describeError(network), 'Could not reach the server.');
+
+      final status = http.ClientException(
+        'Unexpected status 502 from /auth/guest',
+        Uri.parse('https://flumip.example/auth/guest'),
+      );
+      expect(describeError(status), 'Unexpected status 502 from /auth/guest');
+      expect(describeError(status), isNot(contains('ClientException')));
+      expect(describeError(status), isNot(contains('uri=')));
     });
 
     test('falls back to the plain string for anything unknown', () {

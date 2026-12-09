@@ -46,6 +46,9 @@ CustomSnpRequestDto requestFixture({String name = 'new set'}) =>
 class StalledTransport implements SnpTransport {
   final started = <int>[];
 
+  /// When set, every put fails with this instead of stalling.
+  Object? failWith;
+
   @override
   SnpUploadHandle put({
     required int snpId,
@@ -53,20 +56,31 @@ class StalledTransport implements SnpTransport {
     required void Function(int sent, int total) onProgress,
   }) {
     started.add(snpId);
+    if (failWith case final error?) {
+      return SnpUploadHandle(Future<void>.error(error), () {});
+    }
     return SnpUploadHandle(Completer<void>().future, () {});
   }
 }
 
 class Harness {
-  Harness({List<Snp>? snps, List<Snp>? mine, this.admin = false})
-    : snps = snps ?? [snpFixture()],
-      mine = mine ?? const [] {
+  Harness({
+    List<Snp>? snps,
+    List<Snp>? mine,
+    this.admin = false,
+    this.mayAdminister,
+  }) : snps = snps ?? [snpFixture()],
+       mine = mine ?? const [] {
     _build();
   }
 
   List<Snp> snps;
   List<Snp> mine;
   bool admin;
+  bool? mayAdminister;
+
+  /// Loads for these genome ids wait until the test completes them.
+  final gates = <int, Completer<List<Snp>>>{};
 
   Object? loadThrows;
   Object? actionThrows;
@@ -90,6 +104,7 @@ class Harness {
       genomeId: 3,
       loadSnps: (id) async {
         calls.add('snps $id');
+        if (gates[id] case final gate?) return gate.future;
         if (loadThrows != null) throw loadThrows!;
         return snps;
       },
@@ -137,6 +152,7 @@ class Harness {
       },
       uploads: uploads,
       isAdmin: () => admin,
+      mayAdminister: mayAdminister == null ? null : () => mayAdminister!,
       auth: auth,
       access: access,
     );
@@ -237,6 +253,40 @@ void main() {
       expect(h.calls, contains('snps 9'));
     });
 
+    test('⚠️ a late answer for the previous genome does not land', () async {
+      // The section reuses its controller when the genome changes, so the
+      // first genome's answer arriving after the second's must be dropped.
+      final h = Harness();
+      addTearDown(h.dispose);
+      final stale = Completer<List<Snp>>();
+      h.gates[3] = stale;
+      final first = h.controller.load();
+
+      h.snps = [snpFixture(id: 9, name: 'for genome 9')];
+      await h.controller.showGenome(9);
+      expect(h.controller.snps!.single.name, 'for genome 9');
+
+      stale.complete([snpFixture(id: 1, name: 'for genome 3')]);
+      await first;
+
+      expect(h.controller.snps!.single.name, 'for genome 9');
+    });
+
+    test('⚠️ a late failure for the previous genome does not land', () async {
+      final h = Harness();
+      addTearDown(h.dispose);
+      final stale = Completer<List<Snp>>();
+      h.gates[3] = stale;
+      final first = h.controller.load();
+
+      await h.controller.showGenome(9);
+      stale.completeError(Exception('genome 3 went away'));
+      await first;
+
+      expect(h.controller.errorMessage, isNull);
+      expect(h.controller.snps, isNotNull);
+    });
+
     test('showing the same genome again does not refetch', () async {
       final h = Harness();
       addTearDown(h.dispose);
@@ -290,6 +340,52 @@ void main() {
       expect(h.uploads.anyLive, isTrue);
       expect(h.controller.polling, isTrue);
     });
+  });
+
+  group('⚠️ a failed upload\'s message', () {
+    Future<Harness> failedUpload(SnpImportStatus rowStatus) async {
+      final h = Harness(snps: [snpFixture(status: rowStatus)]);
+      h.transport.failWith = const SnpUploadException(0, '');
+      await h.uploads.start(
+        snpId: 1,
+        vcf: const PickedFile(name: 'set.vcf.gz', size: 10, handle: 0),
+      );
+      expect(h.uploads[1]?.error, isNotNull);
+      return h;
+    }
+
+    test(
+      'goes once the row has failed, so the server\'s reason shows',
+      () async {
+        final h = await failedUpload(SnpImportStatus.failed);
+        addTearDown(h.dispose);
+
+        await h.controller.load();
+
+        expect(h.uploads[1], isNull);
+      },
+    );
+
+    test('goes once the row is ready', () async {
+      final h = await failedUpload(SnpImportStatus.ready);
+      addTearDown(h.dispose);
+
+      await h.controller.load();
+
+      expect(h.uploads[1], isNull);
+    });
+
+    test(
+      'stays while the row is still pending: it is the only reason shown',
+      () async {
+        final h = await failedUpload(SnpImportStatus.pending);
+        addTearDown(h.dispose);
+
+        await h.controller.load();
+
+        expect(h.uploads[1], isNotNull);
+      },
+    );
   });
 
   group('sharing', () {
@@ -466,6 +562,28 @@ void main() {
 
       expect(h.transport.started, isEmpty);
       expect(h.messages.single, contains('Could not start the upload'));
+    });
+  });
+
+  group('⚠️ who is offered the administrative delete', () {
+    test('a signed-in administrator', () {
+      final h = Harness(admin: true);
+      addTearDown(h.dispose);
+      expect(h.controller.mayAdminister, isTrue);
+    });
+
+    test('anybody on an install without sign-in, who is not isAdmin', () {
+      // `userSettings` answers isAdmin: false, passwordAccepted: true there.
+      final h = Harness(mayAdminister: true);
+      addTearDown(h.dispose);
+      expect(h.controller.isAdmin, isFalse, reason: 'so a password is asked');
+      expect(h.controller.mayAdminister, isTrue);
+    });
+
+    test('falls back to isAdmin when not wired', () {
+      final h = Harness();
+      addTearDown(h.dispose);
+      expect(h.controller.mayAdminister, isFalse);
     });
   });
 

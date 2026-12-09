@@ -237,6 +237,35 @@ void main() {
         expect(after.statusMessage, isNot('Too late.'));
       }, tags: ['unit']);
 
+      test('⚠️ an oversized file settles the row and says why', () async {
+        // The 413 path discarded the partial file and answered the browser
+        // but never told the row, which sat at "Waiting for the files" until
+        // the abandoned-upload timer blamed a closed tab half an hour later.
+        final snp = await pending();
+
+        await service.failOversizedUpload(session, snp.id!, 50 * 1024 * 1024);
+
+        final settled = (await Snp.db.findById(session, snp.id!))!;
+        expect(settled.status, SnpImportStatus.failed);
+        expect(settled.statusMessage, contains('larger than the 50 MB'));
+        expect(settled.statusMessage, isNot(contains('browser tab')));
+      }, tags: ['unit']);
+
+      test('an oversize refusal reads in GB for the full-size cap', () async {
+        final snp = await pending();
+
+        await service.failOversizedUpload(
+          session,
+          snp.id!,
+          SnpService.maxImportBytes,
+        );
+
+        expect(
+          (await Snp.db.findById(session, snp.id!))!.statusMessage,
+          contains('4.0 GB'),
+        );
+      }, tags: ['unit']);
+
       test('a row deleted underneath it is not an error', () async {
         final snp = await pending();
         await Snp.db.deleteRow(session, snp);
@@ -315,6 +344,31 @@ void main() {
       final call = fake.runCalls.firstWhere((c) => c.executable == 'tabix');
       expect(call.arguments, ['-p', 'vcf', '${snp.folder}/panel.vcf.gz']);
       expect(call.runInShell, isFalse);
+    }, tags: ['unit']);
+
+    test('⚠️ an index named after another file is rebuilt, not '
+        'trusted', () async {
+      // htslib looks for `<vcf>.tbi` and nothing else, so `a.vcf.gz` with
+      // `b.vcf.gz.tbi` used to settle as ready on the strength of *some* index
+      // being there — and the design failed later.
+      final snp = await uploaded();
+      File('${snp.folder}/other.vcf.gz.tbi').writeAsStringSync('index');
+      fake.stubRun('tabix', exitCode: 0);
+
+      await service.settleUpload(session, snp);
+
+      expect(
+        File('${snp.folder}/other.vcf.gz.tbi').existsSync(),
+        isFalse,
+        reason: 'an index for some other file is worse than none',
+      );
+      final call = fake.runCalls.firstWhere((c) => c.executable == 'tabix');
+      expect(call.arguments, ['-p', 'vcf', '${snp.folder}/panel.vcf.gz']);
+      // The fake tabix writes nothing, so the set ends failed — never ready
+      // with the wrong index.
+      final done = await reload(snp);
+      expect(done.status, isNot(SnpImportStatus.ready));
+      expect(done.tbiPath, isNot('${snp.folder}/other.vcf.gz.tbi'));
     }, tags: ['unit']);
 
     test('nothing arriving fails with something actionable', () async {

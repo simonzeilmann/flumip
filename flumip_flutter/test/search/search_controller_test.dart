@@ -209,6 +209,49 @@ void main() {
       expect(h.controller.busy, isFalse);
     });
 
+    test('⚠️ returning to a cached query stops it looking busy', () async {
+      // The cached branch answered without clearing the in-flight flag, and
+      // the discarded answer then returned before notifying.
+      final h = Harness(hits: [hitFixture()]);
+      h.controller.queryChanged('br');
+      await pumpEventQueue();
+
+      h.gate = Completer<void>();
+      h.controller.queryChanged('brca');
+      await pumpEventQueue();
+      expect(h.controller.busy, isTrue);
+
+      h.controller.queryChanged('br');
+      expect(h.controller.busy, isFalse, reason: 'answered from the cache');
+
+      var notified = 0;
+      h.controller.addListener(() => notified++);
+      h.gate!.complete();
+      await pumpEventQueue();
+      expect(h.controller.busy, isFalse);
+      expect(h.controller.query, 'br');
+      expect(notified, greaterThan(0), reason: 'a discarded answer repaints');
+    });
+
+    test('⚠️ firstHit is only offered for the query on screen', () async {
+      // The previous answer stays up during the debounce; Enter must not open
+      // its first hit as though it answered the new query.
+      final h = Harness(hits: [hitFixture(name: 'for br')]);
+      h.controller.queryChanged('br');
+      await pumpEventQueue();
+      expect(h.controller.firstHit?.name, 'for br');
+
+      h.gate = Completer<void>();
+      h.controller.queryChanged('brca');
+      expect(h.controller.hits, isNotNull, reason: 'kept up on purpose');
+      expect(h.controller.firstHit, isNull);
+
+      h.hits = [hitFixture(name: 'for brca')];
+      h.gate!.complete();
+      await pumpEventQueue();
+      expect(h.controller.firstHit?.name, 'for brca');
+    });
+
     test('hits are grouped by kind, in tab order', () async {
       final h = Harness(
         hits: [

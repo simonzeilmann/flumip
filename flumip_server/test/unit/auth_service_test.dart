@@ -240,6 +240,141 @@ void main() {
       );
     });
 
+    test(
+      'a callback delivered twice at once is "already used", not a 500',
+      () async {
+        // A double-click, or a browser retrying: both copies used to find the
+        // flow row, and the second's deleteRow threw on deleting nothing.
+        await enableSso(session);
+        final url = await authService.beginFlow(session);
+        final state = url.queryParameters['state']!;
+        final flow = await AuthFlow.db.findFirstRow(
+          session,
+          where: (t) => t.state.equals(state),
+        );
+        http.stubProvider(
+          issuer: issuer,
+          idTokenClaims: idTokenClaims(nonce: flow!.nonce),
+        );
+
+        Future<Object> attempt() => authService
+            .completeCallback(session, code: 'c', state: state)
+            .then<Object>((r) => r, onError: (Object e) => e);
+        final outcomes = await Future.wait([attempt(), attempt()]);
+
+        expect(outcomes.whereType<CompletedSignIn>(), hasLength(1));
+        expect(outcomes.whereType<AuthFlowException>().map((e) => e.message), [
+          contains('already been used'),
+        ]);
+      },
+    );
+
+    test('the token request repeats the flow\'s own redirect URI', () async {
+      // The public URL changed while this person was at the provider. The
+      // token request has to carry the redirect URI their authorization
+      // request did, or the provider answers invalid_grant.
+      await enableSso(session);
+      final url = await authService.beginFlow(session);
+      expect(
+        url.queryParameters['redirect_uri'],
+        'https://flumip.example/auth/callback',
+      );
+      final state = url.queryParameters['state']!;
+      final flow = await AuthFlow.db.findFirstRow(
+        session,
+        where: (t) => t.state.equals(state),
+      );
+
+      final settings = await sl<SettingsService>().getSettings(session);
+      settings.authPublicUrl = 'https://moved.example';
+      await Settings.db.updateRow(session, settings);
+      await sl<AuthRuntime>().refresh(session);
+      expect(
+        sl<AuthRuntime>().config.redirectUri,
+        'https://moved.example/auth/callback',
+      );
+
+      http.stubProvider(
+        issuer: issuer,
+        idTokenClaims: idTokenClaims(nonce: flow!.nonce),
+      );
+      await authService.completeCallback(session, code: 'c', state: state);
+
+      expect(
+        http.lastPostTo('$issuer/token')!.fields!['redirect_uri'],
+        'https://flumip.example/auth/callback',
+      );
+    });
+
+    group('an issuer with a trailing slash', () {
+      // What Authentik and Auth0 declare, and what docs/authentication.md
+      // gives as the Authentik example. The configuration stores it stripped;
+      // the provider's discovery document and every token keep the slash.
+      const slashed = '$issuer/';
+
+      /// Configures `https://idp.example.org/` and stubs a provider that
+      /// declares exactly that, then runs a sign-in as [subject].
+      Future<CompletedSignIn> signInWithSlash({
+        String subject = 'user-123',
+      }) async {
+        await enableSso(session);
+        final settings = await sl<SettingsService>().getSettings(session);
+        settings.oidcIssuer = slashed;
+        await Settings.db.updateRow(session, settings);
+        http.stubProvider(issuer: issuer);
+        http.stubGet('$issuer/.well-known/openid-configuration', {
+          'issuer': slashed,
+          'authorization_endpoint': '$issuer/authorize',
+          'token_endpoint': '$issuer/token',
+          'userinfo_endpoint': '$issuer/userinfo',
+        });
+        await sl<AuthRuntime>().refresh(session);
+        expect(sl<AuthRuntime>().config.issuer, issuer);
+
+        final url = await authService.beginFlow(session);
+        final state = url.queryParameters['state']!;
+        final flow = await AuthFlow.db.findFirstRow(
+          session,
+          where: (t) => t.state.equals(state),
+        );
+        http.stubPost('$issuer/token', {
+          'id_token': unsignedJwt({
+            ...idTokenClaims(subject: subject, nonce: flow!.nonce),
+            'iss': slashed,
+          }),
+          'access_token': 'access-token',
+        });
+        return authService.completeCallback(session, code: 'c', state: state);
+      }
+
+      test(
+        'signs in, and records the issuer as the provider sent it',
+        () async {
+          final result = await signInWithSlash();
+          final user = await FlumipUser.db.findById(
+            session,
+            result.session.userId,
+          );
+          expect(user!.issuer, slashed);
+        },
+      );
+
+      test('finds a record stored without the slash, rather than making a '
+          'second identity', () async {
+        final existing = await FlumipUser.db.insertRow(
+          session,
+          FlumipUser(
+            email: 'a@uni.example',
+            subject: 'user-123',
+            issuer: issuer,
+          ),
+        );
+        final result = await signInWithSlash();
+        expect(result.session.userId, existing.id);
+        expect(await FlumipUser.db.count(session), 1);
+      });
+    });
+
     test('an expired flow is refused and consumed', () async {
       await enableSso(session);
       final url = await authService.beginFlow(session);
@@ -631,6 +766,41 @@ void main() {
       expect(await FlumipUser.db.count(session), 1);
     });
 
+    test('two first sign-ins at once share one user record', () async {
+      // Two tabs, or a double-click at the provider: both used to find no
+      // record, and the second insert hit the unique identity index — a 500
+      // with its flow already consumed.
+      await enableSso(session);
+      final authService = sl<AuthService>();
+      final states = <String>[];
+      String? nonce;
+      for (var i = 0; i < 2; i++) {
+        final url = await authService.beginFlow(session);
+        final state = url.queryParameters['state']!;
+        final flow = (await AuthFlow.db.findFirstRow(
+          session,
+          where: (t) => t.state.equals(state),
+        ))!;
+        // The fake token endpoint answers every request alike, so both flows
+        // need the nonce its token carries.
+        nonce ??= flow.nonce;
+        await AuthFlow.db.updateRow(session, flow..nonce = nonce);
+        states.add(state);
+      }
+      http.stubProvider(
+        issuer: issuer,
+        idTokenClaims: idTokenClaims(nonce: nonce!),
+      );
+
+      final results = await Future.wait([
+        for (final state in states)
+          authService.completeCallback(session, code: 'c', state: state),
+      ]);
+
+      expect(results[0].session.userId, results[1].session.userId);
+      expect(await FlumipUser.db.count(session), 1);
+    });
+
     test('a changed email updates the existing record', () async {
       // The subject is the identity; the email is a mutable attribute.
       await enableSso(session);
@@ -912,6 +1082,126 @@ void main() {
       expect(
         await authService.resolveApiToken(session, tokenB.token),
         isNotNull,
+      );
+    });
+  });
+
+  withServerpod('AuthService guests outside public mode', (
+    sessionBuilder,
+    endpoints,
+  ) {
+    setup(
+      httpClient: http,
+      authRuntime: AuthRuntime(environment: const {}),
+    );
+    final session = sessionBuilder.build();
+    final authService = sl<AuthService>();
+
+    setUp(() async {
+      http.reset();
+      // Rows roll back between tests, the local cache does not.
+      await session.caches.localPrio.clear();
+    });
+
+    Future<void> setPublicMode(bool on) async {
+      final settings = await sl<SettingsService>().getSettings(session);
+      settings.publicMode = on;
+      await Settings.db.updateRow(session, settings);
+    }
+
+    test(
+      '⚠️ a guest cookie names no session once public mode is off',
+      () async {
+        // Whatever is left in the table: the web routes ask sessionForCookie,
+        // and the SNP upload does not refuse guests itself.
+        await setPublicMode(false);
+        await sl<AuthRuntime>().refresh(session);
+
+        final guest = await FlumipUser.db.insertRow(
+          session,
+          FlumipUser(
+            email: '',
+            subject: AuthTokens.newToken(),
+            issuer: AuthService.guestIssuer,
+          ),
+        );
+        final cookie = AuthTokens.newToken();
+        await AuthSession.db.insertRow(
+          session,
+          AuthSession(
+            userId: guest.id!,
+            cookieHash: AuthTokens.sha256Hex(cookie),
+            email: AuthService.guestEmail,
+            isGuest: true,
+            expires: DateTime.now().toUtc().add(const Duration(days: 1)),
+          ),
+        );
+
+        expect(await authService.sessionForCookie(session, cookie), isNull);
+      },
+    );
+
+    test('a signed-in cookie still names its session', () async {
+      await setPublicMode(false);
+      await enableSso(session);
+      final signedIn = await signIn(session);
+      final found = await authService.sessionForCookie(
+        session,
+        signedIn.cookieValue,
+      );
+      expect(found?.id, signedIn.session.id);
+    });
+
+    test(
+      'FLUMIP_PUBLIC_MODE=false and a restart end the guest sessions',
+      () async {
+        // docs/public-instance.md offers this as the way back; only the
+        // settings endpoint used to revoke guests.
+        await setPublicMode(true);
+        await sl<AuthRuntime>().refresh(session);
+        final guest = await authService.acceptAsGuest(session);
+        expect(
+          await authService.sessionForCookie(session, guest.cookieValue),
+          isNotNull,
+        );
+
+        // The restarted process: a new runtime, with the override.
+        final restarted = AuthRuntime(
+          environment: const {AuthEnv.publicMode: 'false'},
+        );
+        sl.registerSingleton<AuthRuntime>(restarted);
+        addTearDown(
+          () => sl.registerSingleton<AuthRuntime>(
+            AuthRuntime(environment: const {}),
+          ),
+        );
+        await restarted.refresh(session);
+
+        expect(
+          await AuthSession.db.count(
+            session,
+            where: (t) => t.isGuest.equals(true),
+          ),
+          0,
+        );
+        expect(
+          await authService.sessionForCookie(session, guest.cookieValue),
+          isNull,
+        );
+      },
+    );
+
+    test('public mode staying on ends nothing', () async {
+      await setPublicMode(true);
+      await sl<AuthRuntime>().refresh(session);
+      await authService.acceptAsGuest(session);
+      await sl<AuthRuntime>().refresh(session);
+      expect(
+        await AuthSession.db.count(
+          session,
+          where: (t) => t.isGuest.equals(true),
+        ),
+        1,
       );
     });
   });

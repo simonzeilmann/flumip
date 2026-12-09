@@ -16,7 +16,7 @@ import 'projects_controller.dart';
 /// which takes its I/O as parameters — so this file is layout, and the tab can be
 /// pumped in a test by handing it a controller built from fakes.
 class ProjectsTab extends StatefulWidget {
-  const ProjectsTab({super.key, this.controller});
+  const ProjectsTab({super.key, this.controller, this.newProjectController});
 
   /// The controller to use, or null to take the app-wide one.
   ///
@@ -25,6 +25,10 @@ class ProjectsTab extends StatefulWidget {
   /// `late` and reading it in a `const` constructor's default would run before
   /// `main()` has installed it.
   final ProjectsController? controller;
+
+  /// Builds the create form's controller, or null for one on the app-wide
+  /// client. Only a test passes it, and owns what it returns.
+  final NewProjectController Function()? newProjectController;
 
   @override
   State<ProjectsTab> createState() => _ProjectsTabState();
@@ -61,18 +65,21 @@ class _ProjectsTabState extends State<ProjectsTab> {
 
   /// The form stored a project: open it in the list, and say what became of
   /// "Save and start" — a plain "Save" needs no message, the open tile is one.
+  ///
+  /// ⚠️ The save may land after this tab was left: `TabBarView` disposes the
+  /// page, and toggling the form then threw before the message was shown —
+  /// and `startError` is the only place the user learns the project was saved
+  /// but not started. So the list is told first, the form is closed only if
+  /// it is still there, and the message goes through the app-wide messenger,
+  /// which needs no context of this page.
   void _onProjectSaved(NewProjectResult result) {
     _controller.projectCreated(result.project);
-    _toggleCreateProject();
+    if (mounted) _toggleCreateProject();
 
     final message =
         result.startError ??
         (result.started ? 'MIPs generation started successfully' : null);
-    if (message != null) {
-      ScaffoldMessenger.maybeOf(
-        context,
-      )?.showSnackBar(SnackBar(content: Text(message)));
-    }
+    if (message != null) showAppMessage(message);
   }
 
   @override
@@ -82,6 +89,7 @@ class _ProjectsTabState extends State<ProjectsTab> {
     // way the settings one does. It caps its fields itself.
     if (_showCreateProject) {
       return CreateProjectWidget(
+        controller: widget.newProjectController?.call(),
         onSaved: _onProjectSaved,
         onAbort: _toggleCreateProject,
         notificationsAvailable: _controller.notificationsAvailable,
@@ -181,7 +189,10 @@ class _ProjectsTabState extends State<ProjectsTab> {
                   // A project created a moment ago opens straight away — there
                   // is nothing in it yet, and setting it up is the only reason
                   // it exists.
-                  initiallyExpanded: project.id == _controller.openProjectId,
+                  initiallyExpanded: _controller.shouldOpen(project.id!),
+                  revealSerial: _controller.revealSerial,
+                  onToggled: (open) =>
+                      _controller.tileToggled(project.id!, open: open),
                   onDelete: () => _controller.delete(project.id!),
                   notificationsAvailable: _controller.notificationsAvailable,
                   assignableOwners: _controller.assignableOwners,

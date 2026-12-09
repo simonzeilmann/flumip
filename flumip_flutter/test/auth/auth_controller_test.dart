@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flumip_flutter/auth/auth_controller.dart';
 import 'package:flumip_flutter/auth/session_auth_key_provider.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -64,19 +66,66 @@ void main() {
       expect(controller.authKeyProvider, isNull);
     });
 
-    test('the session endpoint is not even asked', () async {
-      var asked = false;
-      final controller = AuthController(
-        navigate: navigations.add,
-        fetchConfig: () async =>
-            const AuthConfigSnapshot(enabled: false, buttonLabel: 'x'),
-        fetchSession: () async {
-          asked = true;
-          return null;
-        },
-      );
+    test(
+      'the session endpoint is asked once, and its 401 means disabled',
+      () async {
+        // ⚠️ It used to be not asked at all, which locked out everyone with a
+        // live session while the server enforced sign-in with its provider
+        // down (see the next group). One plain same-origin GET that answers 401
+        // is what a default install pays for that; no API request carries an
+        // Authorization header either way.
+        var asked = 0;
+        final controller = AuthController(
+          navigate: navigations.add,
+          fetchConfig: () async =>
+              const AuthConfigSnapshot(enabled: false, buttonLabel: 'x'),
+          fetchSession: () async {
+            asked++;
+            return null;
+          },
+        );
+        await controller.bootstrap();
+        expect(asked, 1);
+        expect(controller.state, AuthState.disabled);
+        expect(controller.authKeyProvider, isNull);
+      },
+    );
+
+    test(
+      'a session endpoint that fails outright still means disabled',
+      () async {
+        // E.g. a 404 behind a proxy that does not forward /auth/*: not an error
+        // worth showing anybody on an install with no sign-in.
+        final controller = controllerFor(sessionError: Exception('404'));
+        await expectLater(controller.bootstrap(), completes);
+        expect(controller.state, AuthState.disabled);
+        expect(controller.authKeyProvider, isNull);
+        expect(controller.errorMessage, isNull);
+      },
+    );
+  });
+
+  group('provider down after a restart — config says not enabled', () {
+    // The server reports `enabled` only once discovery has been fetched, but
+    // keeps enforcing for an issuer that has signed people in before. Those
+    // people must carry on.
+    test('disabled config but a live cookie session → signedIn', () async {
+      final controller = controllerFor(session: anySession);
       await controller.bootstrap();
-      expect(asked, isFalse);
+      expect(controller.state, AuthState.signedIn);
+      expect(controller.authKeyProvider, isNotNull);
+      expect(
+        await controller.authKeyProvider!.authHeaderValue,
+        wrapAsBearerAuthHeaderValue('a-token'),
+      );
+      expect(controller.user!.email, 'a@uni.example');
+    });
+
+    test('disabled config and no session → disabled, no provider', () async {
+      final controller = controllerFor();
+      await controller.bootstrap();
+      expect(controller.state, AuthState.disabled);
+      expect(controller.authKeyProvider, isNull);
     });
   });
 
@@ -162,6 +211,175 @@ void main() {
       await controller.revalidate();
       expect(controller.state, AuthState.disabled);
     });
+
+    test('a network failure while checking is not a lost session', () async {
+      var calls = 0;
+      final controller = AuthController(
+        navigate: navigations.add,
+        fetchConfig: () async =>
+            const AuthConfigSnapshot(enabled: true, buttonLabel: 'x'),
+        fetchSession: () async {
+          if (++calls > 2) throw Exception('offline');
+          return anySession;
+        },
+      );
+      await controller.bootstrap();
+      await controller.revalidate();
+      expect(controller.state, AuthState.signedIn);
+      expect(controller.user, isNotNull);
+    });
+
+    test('picks up a config that changed with the session', () async {
+      // Public mode switched off: the session ends, and the visitor belongs on
+      // the sign-in screen rather than an entry notice that cannot work.
+      var config = const AuthConfigSnapshot(
+        enabled: true,
+        buttonLabel: 'x',
+        publicMode: true,
+      );
+      SessionTokenResponse? session = anySession;
+      final controller = AuthController(
+        navigate: navigations.add,
+        fetchConfig: () async => config,
+        fetchSession: () async => session,
+      );
+      await controller.bootstrap();
+      expect(controller.state, AuthState.signedIn);
+
+      config = const AuthConfigSnapshot(enabled: true, buttonLabel: 'Uni');
+      session = null;
+      await controller.revalidate();
+      expect(controller.state, AuthState.signedOut);
+      expect(controller.buttonLabel, 'Uni');
+    });
+  });
+
+  group('a 401 from the API — onCallFailed', () {
+    const enabled = AuthConfigSnapshot(enabled: true, buttonLabel: 'x');
+
+    /// A controller signed in through [fetch], which counts its calls.
+    Future<(AuthController, List<int>)> signedIn(
+      Future<SessionTokenResponse?> Function(int call) fetch,
+    ) async {
+      final calls = <int>[];
+      final controller = AuthController(
+        navigate: navigations.add,
+        fetchConfig: () async => enabled,
+        fetchSession: () {
+          calls.add(calls.length + 1);
+          return fetch(calls.length);
+        },
+      );
+      await controller.bootstrap();
+      return (controller, calls);
+    }
+
+    test('a lost session brings back the sign-in screen', () async {
+      // Bootstrap and the priming refresh succeed; then the session is gone.
+      final (controller, _) = await signedIn(
+        (call) async => call <= 2 ? anySession : null,
+      );
+      expect(controller.state, AuthState.signedIn);
+
+      controller.onCallFailed(ServerpodClientUnauthorized());
+      await pumpEventQueue();
+
+      expect(controller.state, AuthState.signedOut);
+      expect(controller.authKeyProvider, isNull);
+      expect(controller.user, isNull);
+    });
+
+    test('a provider that already gave up still asks again', () async {
+      // The 401 that ended the session also made the provider remember it as
+      // dead; only a forced refresh gets past that memory.
+      final (controller, calls) = await signedIn(
+        (call) async => call <= 2 ? anySession : null,
+      );
+      final provider = controller.authKeyProvider!;
+      expect(
+        await provider.refreshAuthKey(force: true),
+        isNot(RefreshAuthKeyResult.success),
+      );
+      expect(
+        await provider.refreshAuthKey(),
+        RefreshAuthKeyResult.failedUnauthorized,
+      );
+      final before = calls.length;
+
+      controller.onCallFailed(ServerpodClientUnauthorized());
+      await pumpEventQueue();
+
+      expect(calls.length, before + 1);
+      expect(controller.state, AuthState.signedOut);
+    });
+
+    test('a session that is still good keeps the app', () async {
+      final (controller, _) = await signedIn((_) async => anySession);
+      controller.onCallFailed(ServerpodClientUnauthorized());
+      await pumpEventQueue();
+      expect(controller.state, AuthState.signedIn);
+    });
+
+    test('a burst of failing polls is one question', () async {
+      final gate = Completer<void>();
+      final (controller, calls) = await signedIn((call) async {
+        if (call <= 2) return anySession;
+        await gate.future;
+        return null;
+      });
+      final before = calls.length;
+
+      for (var i = 0; i < 5; i++) {
+        controller.onCallFailed(ServerpodClientUnauthorized());
+      }
+      gate.complete();
+      await pumpEventQueue();
+
+      expect(calls.length, before + 1);
+      expect(controller.state, AuthState.signedOut);
+
+      // The sign-in screen's own 401s — the access and settings controllers
+      // asking again without a bearer — must not start another round.
+      controller.onCallFailed(ServerpodClientUnauthorized());
+      await pumpEventQueue();
+      expect(calls.length, before + 1);
+    });
+
+    test('other failures are not a reason to ask', () async {
+      final (controller, calls) = await signedIn((_) async => anySession);
+      final before = calls.length;
+      controller.onCallFailed(Exception('timeout'));
+      controller.onCallFailed(ServerpodClientInternalServerError());
+      await pumpEventQueue();
+      expect(calls.length, before);
+    });
+
+    test(
+      'ignored before bootstrap and on an install with no sign-in',
+      () async {
+        var asked = 0;
+        final controller = AuthController(
+          navigate: navigations.add,
+          fetchConfig: () async =>
+              const AuthConfigSnapshot(enabled: false, buttonLabel: 'x'),
+          fetchSession: () async {
+            asked++;
+            return null;
+          },
+        );
+        controller.onCallFailed(ServerpodClientUnauthorized());
+        await pumpEventQueue();
+        expect(asked, 0);
+        expect(controller.state, AuthState.unknown);
+
+        await controller.bootstrap();
+        final afterBootstrap = asked;
+        controller.onCallFailed(ServerpodClientUnauthorized());
+        await pumpEventQueue();
+        expect(asked, afterBootstrap);
+        expect(controller.state, AuthState.disabled);
+      },
+    );
   });
 
   group('navigation', () {
@@ -191,6 +409,28 @@ void main() {
       // goes immediately.
       expect(controller.authKeyProvider, isNull);
       expect(controller.user, isNull);
+    });
+
+    test('the user stays while the logout POST is out', () async {
+      // The state stays signedIn until the page goes away, and the app bar
+      // reads `user!` in that state: a rebuild mid-POST used to throw.
+      final posted = Completer<void>();
+      final controller = controllerFor(
+        config: const AuthConfigSnapshot(enabled: true, buttonLabel: 'x'),
+        session: anySession,
+        logOut: () => posted.future,
+      );
+      await controller.bootstrap();
+
+      final signingOut = controller.signOut('https://flumip.example');
+      await pumpEventQueue();
+      expect(controller.state, AuthState.signedIn);
+      expect(controller.user, isNotNull);
+      expect(navigations, isEmpty);
+
+      posted.complete();
+      await signingOut;
+      expect(navigations, ['https://flumip.example/']);
     });
 
     test('a failed logout lands on the sign-out page, not back in', () async {

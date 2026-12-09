@@ -199,6 +199,97 @@ void main() {
       expect(cleared, isTrue);
     });
 
+    group('across a sign-in', () {
+      /// A tab's sessionStorage: survives the reload, nothing else.
+      late Map<String, String> storage;
+      ShareTokenStash stash() => ShareTokenStash(
+        read: () => storage['k'],
+        write: (token) => storage['k'] = token,
+        remove: () => storage.remove('k'),
+      );
+      setUp(() => storage = {});
+
+      test('the link survives the SSO round trip, then is forgotten', () async {
+        // First load: the share link, signed out. The opener waits.
+        expect(
+          stash().take(Uri.parse('https://mips.example/#/p/the-token')),
+          'the-token',
+        );
+
+        // The provider's callback lands on `/`: no fragment any more.
+        final afterSignIn = stash();
+        final token = afterSignIn.take(Uri.parse('https://mips.example/'));
+        expect(token, 'the-token');
+
+        final controller = controllerFor(existing: guestSession);
+        await controller.bootstrap();
+        final redeemed = <String>[];
+        ShareLinkOpener(
+          auth: controller,
+          redeem: (token) async {
+            redeemed.add(token);
+            return Project(name: 'shared', options: 1, id: 4);
+          },
+          reveal: (_) async {},
+          clearLink: afterSignIn.clear,
+          report: (_) {},
+        ).start(token);
+        await Future<void>.delayed(Duration.zero);
+        expect(redeemed, ['the-token']);
+
+        // A later reload of the same tab is an ordinary visit.
+        expect(stash().take(Uri.parse('https://mips.example/')), isNull);
+      });
+
+      test('a link that fails is forgotten too', () async {
+        final s = stash();
+        final token = s.take(Uri.parse('https://mips.example/#/p/gone'));
+        final controller = controllerFor(existing: guestSession);
+        await controller.bootstrap();
+        ShareLinkOpener(
+          auth: controller,
+          redeem: (_) async => throw FlumipFileNotFoundException(
+            message: 'This link does not lead to a project any more.',
+          ),
+          reveal: (_) async {},
+          clearLink: s.clear,
+          report: (_) {},
+        ).start(token);
+        await Future<void>.delayed(Duration.zero);
+        expect(storage, isEmpty);
+      });
+
+      test('a link in the address bar wins over a stashed one', () {
+        storage['k'] = 'older';
+        expect(
+          stash().take(Uri.parse('https://mips.example/#/p/newer')),
+          'newer',
+        );
+        expect(storage['k'], 'newer');
+      });
+
+      test('an ordinary visit with nothing stashed has no token', () {
+        expect(stash().take(Uri.parse('https://mips.example/')), isNull);
+        expect(storage, isEmpty);
+      });
+
+      test('anything stashed that is not token-shaped is ignored', () {
+        storage['k'] = '../../etc';
+        expect(stash().take(Uri.parse('https://mips.example/')), isNull);
+      });
+
+      test('storage that refuses costs only the round trip', () {
+        final refusing = ShareTokenStash(
+          read: () => throw StateError('SecurityError'),
+          write: (_) => throw StateError('SecurityError'),
+          remove: () => throw StateError('SecurityError'),
+        );
+        expect(refusing.take(Uri.parse('https://mips.example/#/p/abc')), 'abc');
+        expect(refusing.take(Uri.parse('https://mips.example/')), isNull);
+        refusing.clear();
+      });
+    });
+
     test('a withdrawn link says so', () async {
       final controller = controllerFor(existing: guestSession);
       await controller.bootstrap();

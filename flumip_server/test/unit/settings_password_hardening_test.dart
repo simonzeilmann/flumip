@@ -230,6 +230,35 @@ void main() {
       expect(slept, hasLength(3));
     });
 
+    test('⚠️ the settings endpoint is throttled too', () async {
+      // The endpoint used to build a fresh SettingsService — and with it a
+      // fresh throttle — on every access, so every call got its own free
+      // attempts and nothing through `/api` was ever slowed. It has to use the
+      // registered one.
+      var now = DateTime.utc(2026, 11, 11, 12);
+      final slept = <Duration>[];
+      final service = SettingsService(
+        throttle: SettingsPasswordThrottle(freeAttempts: 2, clock: () => now),
+        sleep: (d) async {
+          slept.add(d);
+          now = now.add(d);
+        },
+      );
+      sl.registerSingleton<SettingsService>(service);
+      addTearDown(
+        () => sl.registerSingleton<SettingsService>(SettingsService()),
+      );
+      await service.getSettings(session);
+
+      for (var i = 0; i < 4; i++) {
+        await expectLater(
+          endpoints.settings.getSettings(sessionBuilder, 'wrong'),
+          throwsA(isA<ArgumentException>()),
+        );
+      }
+      expect(slept.map((d) => d.inSeconds), [1, 2]);
+    });
+
     test('a signed-in administrator is never throttled', () async {
       // The short-circuit before any hashing also skips the throttle, so a
       // flood of guesses cannot keep an SSO administrator out.

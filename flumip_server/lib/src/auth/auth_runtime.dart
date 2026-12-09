@@ -69,6 +69,10 @@ class AuthRuntime {
   /// discovery attempt, from [_hasSignedInBefore].
   bool _enforceWithoutDiscovery = false;
 
+  /// Public mode as of the last successful read of the settings, or null
+  /// before one. See [_endGuestSessionsIfNotPublic].
+  bool? _publicModeSeen;
+
   /// The effective configuration as of the last refresh.
   AuthConfig get config => _config;
 
@@ -176,6 +180,10 @@ class AuthRuntime {
       );
     }
 
+    if (settings != null) {
+      await _endGuestSessionsIfNotPublic(session);
+    }
+
     if (!_config.wantsSignIn) {
       // Nothing to probe, and probing anyway would log warnings about an
       // unconfigured provider on every tick of an install that never wanted
@@ -261,6 +269,43 @@ class AuthRuntime {
           level: LogLevel.warning,
         );
       }
+    }
+  }
+
+  /// Ends the guest sessions when public mode is off and was not known to be
+  /// off: at the first successful read of the settings, and whenever it goes
+  /// from on to off.
+  ///
+  /// Switching it off in Settings already does this in the endpoint. This is
+  /// the path that did not: `FLUMIP_PUBLIC_MODE=false` and a restart, which
+  /// docs/public-instance.md offers as the way back for an administrator who
+  /// cannot sign in. Guest cookies are refused outside public mode either way
+  /// (`AuthService._sessionForCookie`); this removes the rows behind them, so
+  /// switching public mode back on later does not revive them.
+  ///
+  /// Only after a successful read of the settings — a configuration resolved
+  /// from the environment alone says nothing about public mode in the
+  /// database. Never throws, like [refresh].
+  Future<void> _endGuestSessionsIfNotPublic(Session session) async {
+    final wasPublic = _publicModeSeen;
+    _publicModeSeen = _config.publicMode;
+    if (_config.publicMode || wasPublic == false) return;
+    try {
+      final ended = await sl<AuthService>().revokeGuestSessions(session);
+      if (ended > 0) {
+        session.log(
+          'Public mode is off; ended $ended guest session(s).',
+          level: LogLevel.info,
+        );
+      }
+    } catch (e) {
+      // Retried at the next tick. The cookies are refused meanwhile anyway.
+      _publicModeSeen = wasPublic;
+      session.log(
+        'Could not end the guest sessions although public mode is off; they '
+        'are refused regardless. $e',
+        level: LogLevel.warning,
+      );
     }
   }
 

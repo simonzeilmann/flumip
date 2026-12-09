@@ -91,6 +91,7 @@ class _SettingsTabState extends State<SettingsTab> {
           signedInAsAdmin: _controller.signedInAsAdmin,
           onChanged: () => setState(() {}),
           onTestConnection: _controller.refreshAuthStatus,
+          saved: _controller.settings,
           onSendTestMail: _controller.sendTestMail,
           header: _controller.hasUsage
               ? UsageOverview(
@@ -109,7 +110,12 @@ class _SettingsTabState extends State<SettingsTab> {
   /// Saves, after asking first when the save changes single sign-on on a
   /// public instance in a way the server cannot check; see
   /// [publicSaveWarnings].
+  ///
+  /// ⚠️ [_confirming] covers the time the confirmation is up, which the
+  /// controller's own `saving` does not: two clicks in one frame would
+  /// otherwise each open a dialog.
   Future<void> _save() async {
+    if (_confirming || _controller.saving) return;
     final stored = _controller.settings;
     if (stored != null) {
       final warnings = publicSaveWarnings(
@@ -118,12 +124,21 @@ class _SettingsTabState extends State<SettingsTab> {
         authStatus: _controller.authStatus,
         myEmail: authController.user?.email,
       );
-      if (warnings.isNotEmpty && !await confirmPublicSave(context, warnings)) {
-        return;
+      if (warnings.isNotEmpty) {
+        setState(() => _confirming = true);
+        final bool confirmed;
+        try {
+          confirmed = await confirmPublicSave(context, warnings);
+        } finally {
+          if (mounted) setState(() => _confirming = false);
+        }
+        if (!confirmed) return;
       }
     }
     await _controller.save();
   }
+
+  bool _confirming = false;
 
   /// The error banner sits above whichever branch is showing.
   ///
@@ -149,7 +164,11 @@ class _SettingsTabState extends State<SettingsTab> {
             ),
           ),
         Expanded(child: body),
-        if (saveBar) FormSaveBar(onSave: _save, maxWidth: ContentWidth.form),
+        if (saveBar)
+          FormSaveBar(
+            onSave: _confirming || _controller.saving ? null : _save,
+            maxWidth: ContentWidth.form,
+          ),
       ],
     );
   }

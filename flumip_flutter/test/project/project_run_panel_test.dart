@@ -56,6 +56,8 @@ Future<Calls> pumpPanel(
   bool notificationsAvailable = false,
   bool deleteExcessFiles = true,
   MipgenProgress progress = const MipgenProgress.empty(),
+  bool creatingBedFile = false,
+  bool generating = false,
 }) async {
   final calls = Calls();
   await tester.pumpWidget(
@@ -81,6 +83,8 @@ Future<Calls> pumpPanel(
               onShowDesignLog: () => calls.pressed.add('log'),
               onShowDownloads: () => calls.pressed.add('downloads'),
               onDownloadRunLog: () => calls.pressed.add('run-log'),
+              creatingBedFile: creatingBedFile,
+              generating: generating,
             ),
           ),
         ),
@@ -121,6 +125,37 @@ void main() {
 
       await tester.tap(find.text('Create BED file'));
       expect(calls.pressed, ['bed']);
+    });
+
+    testWidgets('⚠️ the BED button is dead while one is being built', (
+      tester,
+    ) async {
+      // A second click ran a second script on the same genes.txt.
+      final calls = await pumpPanel(
+        tester,
+        projectFixture(genes: ['BRCA1'], genome: 3),
+        creatingBedFile: true,
+      );
+
+      await tester.tap(find.text('Create BED file'), warnIfMissed: false);
+
+      expect(calls.pressed, isEmpty);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+
+    testWidgets('⚠️ Generate is dead while the start is being sent', (
+      tester,
+    ) async {
+      final calls = await pumpPanel(
+        tester,
+        projectFixture(genes: ['BRCA1'], genome: 3, bedFileCreated: true),
+        generating: true,
+      );
+
+      await tester.tap(find.text('Generate MIPs'), warnIfMissed: false);
+
+      expect(calls.pressed, isEmpty);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
     });
 
     testWidgets('a BED file turns the step into a statement', (tester) async {

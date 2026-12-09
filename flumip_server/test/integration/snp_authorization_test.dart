@@ -333,6 +333,57 @@ void main() {
       }, tags: ['integration']);
     });
 
+    group('snpUsage', () {
+      test('⚠️ names only the projects the caller may see', () async {
+        // Seeing a shared set is not seeing every project that uses it. This
+        // used to hand anybody the names of other people's private projects.
+        await enforceSso(session);
+        final alice = await signIn('alice@uni.example');
+        final bob = await signIn('bob@uni.example');
+        final root = await signIn('root@uni.example', isAdmin: true);
+        final snp = await seedSnp(
+          session,
+          name: 'shared panel',
+          owner: bob.user.id,
+          custom: true,
+          private: false,
+        );
+        final options = await seedOptions(session);
+        final secret = await seedProject(
+          session,
+          name: 'Alice secret study',
+          options: options.id!,
+          snp: snp.id,
+          owner: alice.user.id,
+        );
+        final bobs = await seedProject(
+          session,
+          name: 'Bob own study',
+          options: (await seedOptions(session)).id!,
+          snp: snp.id,
+          owner: bob.user.id,
+        );
+
+        final seenByBob = await endpoints.snp.snpUsage(bob.builder, snp.id!);
+        expect(
+          seenByBob.map((u) => u.projectName),
+          isNot(contains('Alice secret study')),
+        );
+        expect(seenByBob.map((u) => u.projectId), isNot(contains(secret.id)));
+        expect(seenByBob.map((u) => u.projectName), contains('Bob own study'));
+        expect(seenByBob.map((u) => u.projectId), contains(bobs.id));
+        // Still counted, so the owner's delete dialog does not claim the set
+        // is unused.
+        expect(seenByBob, hasLength(2));
+
+        final seenByAdmin = await endpoints.snp.snpUsage(root.builder, snp.id!);
+        expect(
+          seenByAdmin.map((u) => u.projectName),
+          containsAll(['Alice secret study', 'Bob own study']),
+        );
+      }, tags: ['integration']);
+    });
+
     group('deleteSnpAsAdmin', () {
       test('a signed-in non-admin is refused, password or not', () async {
         await enforceSso(session);

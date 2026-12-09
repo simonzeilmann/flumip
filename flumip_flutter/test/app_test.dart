@@ -1,3 +1,6 @@
+import 'dart:async';
+
+import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/app.dart';
 import 'package:flumip_flutter/auth/auth_controller.dart';
 import 'package:flumip_flutter/auth/session_auth_key_provider.dart';
@@ -168,6 +171,90 @@ void main() {
 
       expect(find.text('the app'), findsNothing);
       expect(find.text('Sign in'), findsOneWidget);
+    });
+
+    testWidgets('a 401 from any call brings back the sign-in screen', (
+      tester,
+    ) async {
+      // What the client's `onFailedCall` hands over when the session ended
+      // under a running app — nobody calls `revalidate` by hand there.
+      var user = session as SessionTokenResponse?;
+      final auth = AuthController(
+        navigate: navigations.add,
+        fetchConfig: () async =>
+            const AuthConfigSnapshot(enabled: true, buttonLabel: 'Sign in'),
+        fetchSession: () async => user,
+      );
+      await auth.bootstrap();
+      await tester.pumpWidget(MyApp(auth: auth, home: const Text('the app')));
+      expect(find.text('the app'), findsOneWidget);
+
+      user = null;
+      auth.onCallFailed(ServerpodClientUnauthorized());
+      await tester.pumpAndSettle();
+
+      expect(find.text('the app'), findsNothing);
+      expect(
+        find.text('This FLUMIP server requires you to sign in.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('the app-wide client hands its 401s to authController', (
+      tester,
+    ) async {
+      // The wiring itself: nothing else in lib/ calls revalidate, so without
+      // `onFailedCall` a session ending mid-use left the app "signed in".
+      final previous = authController;
+      addTearDown(() => authController = previous);
+      var user = session as SessionTokenResponse?;
+      authController = AuthController(
+        navigate: navigations.add,
+        fetchConfig: () async =>
+            const AuthConfigSnapshot(enabled: true, buttonLabel: 'Sign in'),
+        fetchSession: () async => user,
+      );
+      await authController.bootstrap();
+
+      user = null;
+      client.onFailedCall!(
+        MethodCallContext(
+          endpointName: 'project',
+          methodName: 'getProjects',
+          arguments: const {},
+        ),
+        ServerpodClientUnauthorized(),
+        StackTrace.current,
+      );
+      await tester.pumpAndSettle();
+
+      expect(authController.state, AuthState.signedOut);
+    });
+
+    testWidgets('signing out does not break the app bar mid-POST', (
+      tester,
+    ) async {
+      final posted = Completer<void>();
+      final auth = AuthController(
+        navigate: navigations.add,
+        fetchConfig: () async =>
+            const AuthConfigSnapshot(enabled: true, buttonLabel: 'Sign in'),
+        fetchSession: () async => session,
+        logOut: () => posted.future,
+      );
+      await auth.bootstrap();
+      await pumpHome(tester, auth: auth);
+
+      unawaited(auth.signOut(siteUrl));
+      // Anything rebuilding the shell while the POST is out — here a resize.
+      tester.view.physicalSize = const Size(1300, 900);
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.byType(SignedInMenu), findsOneWidget);
+
+      posted.complete();
+      await tester.pump();
+      expect(navigations, ['$siteUrl/']);
     });
   });
 

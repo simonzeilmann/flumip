@@ -1,5 +1,7 @@
 import 'package:flumip_client/flumip_client.dart';
+import 'package:flumip_flutter/snp/picked_file.dart';
 import 'package:flumip_flutter/snp/snp_section.dart';
+import 'package:flumip_flutter/snp/snp_transport.dart';
 import 'package:flumip_flutter/snp/snp_tile.dart';
 import 'package:flumip_flutter/ui/theme.dart';
 import 'package:material_ui/material_ui.dart';
@@ -211,4 +213,65 @@ void main() {
     expect(h.calls, contains('snps 9'));
     h.dispose();
   });
+
+  testWidgets(
+    '⚠️ without sign-in, a global set can be deleted with the settings password',
+    (tester) async {
+      // An install that is not enforcing sign-in answers isAdmin: false,
+      // passwordAccepted: true. The item used to be gated on isAdmin, so it
+      // never appeared, and the password branch of the dialog was unreachable.
+      final h = Harness(
+        snps: [snpFixture(custom: false, private: false)],
+        mayAdminister: true,
+      );
+      await pumpSection(tester, h);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byType(PopupMenuButton<SnpAction>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete as administrator…'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.widgetWithText(TextField, 'Settings password'),
+        findsOneWidget,
+        reason: 'nobody is isAdmin here, so the password is the credential',
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      h.dispose();
+    },
+  );
+
+  testWidgets(
+    '⚠️ a failed upload\'s message can be dismissed, uncovering the row',
+    (tester) async {
+      final h = Harness(
+        snps: [snpFixture(status: SnpImportStatus.pending)],
+        mine: [snpFixture()],
+      );
+      h.transport.failWith = const SnpUploadException(0, '');
+      await h.uploads.start(
+        snpId: 1,
+        vcf: const PickedFile(name: 'set.vcf.gz', size: 10, handle: 0),
+      );
+      await pumpSection(tester, h);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('The connection failed.'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Dismiss'));
+      await tester.pump(const Duration(seconds: 1));
+
+      expect(find.text('The connection failed.'), findsNothing);
+      expect(h.uploads[1], isNull);
+      await tester.tap(find.byType(PopupMenuButton<SnpAction>));
+      await tester.pump(const Duration(seconds: 1));
+      expect(
+        find.text('Cancel — no files arrived'),
+        findsOneWidget,
+        reason: 'hidden for as long as the upload job was kept',
+      );
+      h.dispose();
+    },
+  );
 }

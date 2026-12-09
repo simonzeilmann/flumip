@@ -147,13 +147,26 @@ class SettingsController extends ChangeNotifier {
   Future<void> loadAccess() async {
     try {
       final access = await _loadAccess();
+      final wasAdmin = _access?.isAdmin ?? false;
       _access = access;
       _accessFailed = false;
+      // An administrator who is one no longer must not keep the form on screen.
+      // Signing out is handled in [_onAuthChanged]; this is the same identity
+      // losing the role.
+      if (wasAdmin && !access.isAdmin) _settings = null;
       _notify();
       // An administrator needs no password, so there is nothing to ask for: load
       // straight away rather than making them click through a box that would
       // have accepted an empty string.
-      if (access.isAdmin) await loadSettings();
+      //
+      // ⚠️ Only when nothing is loaded yet. This runs every time the tab is
+      // mounted — `TabBarView` disposes the pages it is not showing — and
+      // reloading refilled every field and cleared the typed secrets: an
+      // administrator who glanced at another tab lost their edits. The
+      // controller is app-wide precisely so that a tab switch keeps them, as it
+      // always did for somebody who came in through the password gate. A
+      // change of identity drops [_settings] first, so that still reloads.
+      if (access.isAdmin && _settings == null) await loadSettings();
     } catch (e) {
       // ⚠️ Deliberately NOT falling back to the password form. Doing that turns
       // every transient failure into "type a password" — indistinguishable from
@@ -188,7 +201,29 @@ class SettingsController extends ChangeNotifier {
     }
   }
 
+  bool _saving = false;
+
+  /// Whether [save] is waiting for the server. The tab disables its button.
+  bool get saving => _saving;
+
+  /// ⚠️ Ignored while a save is running. A double click with a new settings
+  /// password typed sent `setSettingsPassword(old, new)` twice: the second
+  /// arrived after the first had replaced the password, was refused with "This
+  /// password is not correct." although the change had gone through, and
+  /// counted as a failed attempt towards the throttle.
   Future<void> save() async {
+    if (_saving) return;
+    _saving = true;
+    _notify();
+    try {
+      await _save();
+    } finally {
+      _saving = false;
+      _notify();
+    }
+  }
+
+  Future<void> _save() async {
     try {
       final updated = form.toSettings(id: _settings!.id);
 

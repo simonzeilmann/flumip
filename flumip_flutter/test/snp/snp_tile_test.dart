@@ -38,7 +38,9 @@ Future<void> pumpTile(
   required Snp snp,
   bool isMine = false,
   bool isAdmin = false,
+  bool mayAdminister = false,
   UploadJob? upload,
+  VoidCallback? onDismissUpload,
   void Function(SnpAction)? onAction,
 }) async {
   await tester.pumpWidget(
@@ -51,8 +53,10 @@ Future<void> pumpTile(
             snp: snp,
             isMine: isMine,
             isAdmin: isAdmin,
+            mayAdminister: mayAdminister,
             upload: upload,
             onCancelUpload: () {},
+            onDismissUpload: onDismissUpload,
             onAction: onAction ?? (_) {},
           ),
         ),
@@ -97,6 +101,32 @@ void main() {
       expect(find.text('Rename…'), findsOneWidget);
       expect(find.text('Delete…'), findsOneWidget);
       expect(find.text('Delete as administrator…'), findsOneWidget);
+    });
+
+    testWidgets(
+      '⚠️ without sign-in, a global set can still be deleted as administrator',
+      (tester) async {
+        // `userSettings` answers isAdmin: false, passwordAccepted: true on such
+        // an install. Gating on isAdmin left a broken global set undeletable.
+        await pumpTile(
+          tester,
+          snp: snpFixture(custom: false),
+          mayAdminister: true,
+        );
+
+        await tester.tap(find.byType(PopupMenuButton<SnpAction>));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Delete as administrator…'), findsOneWidget);
+        expect(find.byType(PopupMenuDivider), findsNothing);
+      },
+    );
+
+    testWidgets('nobody who may not administer gets a menu on a global set', (
+      tester,
+    ) async {
+      await pumpTile(tester, snp: snpFixture(custom: false));
+      expect(find.byType(PopupMenuButton<SnpAction>), findsNothing);
     });
 
     testWidgets('retry is offered only on a failed set', (tester) async {
@@ -222,6 +252,56 @@ void main() {
 
     expect(find.textContaining('500 MB of 1.00 GB'), findsOneWidget);
     expect(find.text('Cancel'), findsOneWidget);
+  });
+
+  testWidgets('⚠️ no Cancel once every byte has been sent', (tester) async {
+    // The server is indexing inside finishUpload by then; aborting a finished
+    // XHR did nothing at all.
+    await pumpTile(
+      tester,
+      snp: snpFixture(custom: true, status: SnpImportStatus.pending),
+      isMine: true,
+      upload: UploadJob(fileLabel: 'set.vcf.gz', total: 1000)
+        ..sent = 1000
+        ..finishing = true,
+    );
+
+    expect(find.text('Cancel'), findsNothing);
+    expect(find.textContaining('checking the files'), findsOneWidget);
+  });
+
+  group('⚠️ a failed upload\'s message can be dismissed', () {
+    testWidgets('the close button forgets the job', (tester) async {
+      var dismissed = 0;
+      await pumpTile(
+        tester,
+        snp: snpFixture(custom: true, status: SnpImportStatus.pending),
+        isMine: true,
+        upload: UploadJob(fileLabel: 'set.vcf.gz', total: 1000)
+          ..error = 'The connection failed.',
+        onDismissUpload: () => dismissed++,
+      );
+
+      expect(find.text('The connection failed.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Dismiss'));
+      expect(dismissed, 1);
+    });
+
+    testWidgets('a cancelled one too', (tester) async {
+      var dismissed = 0;
+      await pumpTile(
+        tester,
+        snp: snpFixture(custom: true, status: SnpImportStatus.pending),
+        isMine: true,
+        upload: UploadJob(fileLabel: 'set.vcf.gz', total: 1000)
+          ..cancelled = true
+          ..error = 'Cancelled.',
+        onDismissUpload: () => dismissed++,
+      );
+
+      await tester.tap(find.byTooltip('Dismiss'));
+      expect(dismissed, 1);
+    });
   });
 
   group('⚠️ Retry is only offered when there is something to retry', () {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flumip_client/flumip_client.dart';
@@ -137,9 +138,23 @@ class AuthController extends ChangeNotifier {
       _buttonLabel = config.buttonLabel;
 
       if (!config.enabled && !config.publicMode) {
-        // Leave authKeyProvider null so not a single request carries an
-        // Authorization header. That keeps the default install byte-for-byte as
-        // it was, and avoids waking the server's authentication handler at all.
+        // ⚠️ "Not enabled" means "nobody can start a sign-in right now", not
+        // "nobody is signed in". The server reports `enabled` only once it has
+        // fetched the provider's discovery document, yet keeps *enforcing*
+        // sign-in when that provider is down after a restart, as long as it has
+        // signed people in before (docs/authentication.md: "People already
+        // signed in carry on"). Skipping `/auth/session` here locked exactly
+        // those people out: no bearer, so every call was a 401.
+        //
+        // So ask once. On a default install there is no cookie and the answer
+        // is a quick 401 — or anything else that fails — and this falls through
+        // to `disabled` exactly as before, with authKeyProvider left null so not
+        // a single API request carries an Authorization header.
+        final session = await _sessionOrNull();
+        if (session != null) {
+          await _startSession(session);
+          return;
+        }
         _set(AuthState.disabled);
         return;
       }
@@ -178,6 +193,16 @@ class AuthController extends ChangeNotifier {
     }
   }
 
+  /// `/auth/session` where its failure must not count as one: anything that
+  /// goes wrong is "no session".
+  Future<SessionTokenResponse?> _sessionOrNull() async {
+    try {
+      return await _fetchSession();
+    } catch (_) {
+      return null;
+    }
+  }
+
   Future<void> _startSession(SessionTokenResponse session) async {
     _user = session;
     // Only installed once we know there is a session to refresh. Installing a
@@ -198,14 +223,56 @@ class AuthController extends ChangeNotifier {
   AuthState get _signedOutState =>
       _config.publicMode ? AuthState.needsAcceptance : AuthState.signedOut;
 
+  Future<void>? _revalidating;
+
   /// Re-checks whether the session is still good, after a 401 for instance.
-  Future<void> revalidate() async {
-    if (_state == AuthState.disabled) return;
+  ///
+  /// Only from [AuthState.signedIn]: there is nothing to re-check before
+  /// bootstrap has finished, on an install with no sign-in, or once the
+  /// sign-in screen is already up. That last one is also what keeps this from
+  /// looping — swapping in the sign-in screen makes the access and settings
+  /// controllers ask again, without a bearer, and those 401s land back here.
+  ///
+  /// One at a time: the app's polls tend to fail together, and a burst of 401s
+  /// is one question for `/auth/session`, not one per poll.
+  Future<void> revalidate() {
+    if (_state != AuthState.signedIn) return Future.value();
+    return _revalidating ??= _revalidate().whenComplete(
+      () => _revalidating = null,
+    );
+  }
+
+  Future<void> _revalidate() async {
+    // Forced, because the provider remembers a dead session and would
+    // otherwise answer from memory: a forced refresh clears that and asks
+    // `/auth/session` again.
     final result = await _authKeyProvider?.refreshAuthKey(force: true);
     if (result == RefreshAuthKeyResult.success) return;
+    // ⚠️ A network failure is not a lost session. `/auth/session` that cannot
+    // be reached says nothing about the cookie, and throwing somebody out to
+    // the sign-in screen over a blip would cost them whatever they had typed.
+    if (result == RefreshAuthKeyResult.failedOther) return;
     _user = null;
     _authKeyProvider = null;
+    // Asked again, because what ended the session may have changed the answer:
+    // public mode switched off turns the entry notice into the sign-in screen.
+    // Best effort — the answer from bootstrap stands if this fails.
+    try {
+      _config = await _fetchConfig();
+      _buttonLabel = _config.buttonLabel;
+    } catch (_) {}
     _set(_signedOutState);
+  }
+
+  /// Hooked to the client's `onFailedCall`: a 401 from any endpoint means the
+  /// bearer is no longer accepted, so find out whether the session behind it
+  /// still exists — and if not, bring back the sign-in screen.
+  ///
+  /// Without this the session could end under a running app — the twelve-hour
+  /// limit, a raised terms version, a sign-out in another tab — and the app
+  /// stayed "signed in" with every tab and poll showing errors until a reload.
+  void onCallFailed(Object error) {
+    if (error is ServerpodClientUnauthorized) unawaited(revalidate());
   }
 
   /// Starts a sign-in.
@@ -227,21 +294,30 @@ class AuthController extends ChangeNotifier {
   /// `GET /auth/logout` instead: a page with a single "Sign out" button. Simply
   /// reloading would leave the cookie in place and sign the visitor straight
   /// back in, which looks exactly like the button doing nothing.
+  ///
+  /// ⚠️ [user] is kept until the navigation, not dropped up front. The state
+  /// stays [AuthState.signedIn] while the POST is out, and the app bar reads
+  /// `user!` in that state — anything that rebuilt it in the meantime (a poll
+  /// answering, a window resize) threw.
   Future<void> signOut(String siteUrl) async {
-    _user = null;
     _authKeyProvider = null;
     final logOut = _logOut;
     if (logOut == null) {
-      _navigate('$siteUrl/auth/logout');
+      _leave('$siteUrl/auth/logout');
       return;
     }
     try {
       await logOut();
     } catch (_) {
-      _navigate('$siteUrl/auth/logout');
+      _leave('$siteUrl/auth/logout');
       return;
     }
-    _navigate('$siteUrl/');
+    _leave('$siteUrl/');
+  }
+
+  void _leave(String url) {
+    _user = null;
+    _navigate(url);
   }
 
   void _set(AuthState state) {

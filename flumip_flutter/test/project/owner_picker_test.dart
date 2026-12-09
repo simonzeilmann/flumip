@@ -170,4 +170,20 @@ void main() {
     expect(called, isTrue);
     expect(chosen, 4);
   });
+
+  testWidgets('⚠️ a long address fits a phone', (tester) async {
+    // Sized to its longest name, the dropdown ran off a 375px screen.
+    tester.view.physicalSize = const Size(375, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await pump(
+      tester,
+      owners: [user(id: 1, email: 'firstname.lastname@institute.example')],
+      ownerId: 1,
+    );
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('firstname.lastname@institute.example'), findsOneWidget);
+  });
 }

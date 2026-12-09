@@ -23,8 +23,14 @@ import '../services/usage_service.dart';
 /// `SettingsService._isAdmin` for what that trades away, and for the escape that
 /// is left when the identity provider is the thing that broke.
 class SettingsEndpoint extends Endpoint {
-  /// Instance of the settings service.
-  SettingsService get settingsService => SettingsService();
+  /// The registered settings service.
+  ///
+  /// ⚠️ The singleton, never a fresh `SettingsService()`: the service owns the
+  /// settings-password throttle, and a new instance per access came with a
+  /// new throttle — ten free guesses on every call, and never a wait. On an
+  /// install that does not enforce sign-in, that left the password guessable
+  /// without limit by anyone who can reach `/api`.
+  SettingsService get settingsService => sl<SettingsService>();
 
   /// Instance of the mail service.
   MailService get mailService => MailService();
@@ -188,12 +194,17 @@ class SettingsEndpoint extends Endpoint {
       } else if (before.publicMode && !after.publicMode) {
         // Guests exist only on a public instance. Their bearers are already
         // refused by the authentication handler once public mode is off; this
-        // removes the sessions behind them too.
+        // removes the sessions behind them too. The refresh above has normally
+        // done it already (see `AuthRuntime._endGuestSessionsIfNotPublic`, which
+        // also covers FLUMIP_PUBLIC_MODE=false); repeated here so a save never
+        // depends on that.
         final ended = await sl<AuthService>().revokeGuestSessions(session);
-        session.log(
-          'Public mode switched off; ended $ended guest session(s).',
-          level: LogLevel.info,
-        );
+        if (ended > 0) {
+          session.log(
+            'Public mode switched off; ended $ended guest session(s).',
+            level: LogLevel.info,
+          );
+        }
       }
     } on ArgumentException {
       rethrow;
@@ -256,8 +267,9 @@ class SettingsEndpoint extends Endpoint {
         message:
             'The identity provider at ${proposed.issuer} did not answer, so '
             'nobody could sign in to this public server as an administrator. '
-            'Check the issuer URL and use "Test connection" in the sign-in '
-            'section before saving. ($e)',
+            'Check the issuer URL. "Test connection" tests the saved '
+            'settings, so save the sign-in section with public mode off, and '
+            'switch public mode on once the test succeeds. ($e)',
       );
     }
   }

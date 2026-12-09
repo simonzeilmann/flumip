@@ -166,6 +166,36 @@ void main() {
       tags: ['unit'],
     );
 
+    test('⚠️ a body labelled Content-Encoding: gzip is stored exactly as '
+        'sent', () async {
+      // S3 and GCS serve a `.vcf.gz` stored with that metadata this way. The
+      // default HttpClient inflated it, so plain VCF text went to disk under a
+      // `.vcf.gz` name — and the length check, against the compressed size,
+      // then called it too big or cut short.
+      final compressed = gzip.encode(('chr1\t100\t.\tA\tG\n' * 500).codeUnits);
+      routes['/x.vcf.gz'] = (r) {
+        r.headers.set(HttpHeaders.contentEncodingHeader, 'gzip');
+        r.contentLength = compressed.length;
+        r.add(compressed);
+      };
+      final target = File('${createTempDir().path}/x.vcf.gz');
+
+      final downloader = HttpSnpDownloader(
+        resolver: rebinding({
+          'bucket.example': [publicA],
+        }),
+        connector: recordingConnector(),
+      );
+      final bytes = await download(
+        downloader,
+        'http://bucket.example/x.vcf.gz',
+        target,
+      );
+
+      expect(bytes, compressed.length);
+      expect(await target.readAsBytes(), compressed);
+    }, tags: ['unit']);
+
     test(
       'with several vetted addresses, an unreachable one falls through to the '
       'next and nothing else is tried',

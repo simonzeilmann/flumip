@@ -185,18 +185,24 @@ class AuthService {
       );
     }
 
-    final flow = await AuthFlow.db.findFirstRow(
+    // Consume it whether or not the rest succeeds.
+    //
+    // ⚠️ One `DELETE … RETURNING` rather than find-then-delete: of two copies of
+    // the same callback arriving together (a double-click, a browser retrying),
+    // exactly one gets the row back. With find-then-delete both found it, and
+    // the second's `deleteRow` threw on deleting nothing — a 500, rather than
+    // the "already used" page below.
+    final consumed = await AuthFlow.db.deleteWhere(
       session,
       where: (t) => t.state.equals(state),
     );
-    if (flow == null) {
+    if (consumed.isEmpty) {
       throw AuthFlowException(
         'This sign-in link has already been used or was not issued by this '
         'server. Please start again.',
       );
     }
-    // Consume it whether or not the rest succeeds.
-    await AuthFlow.db.deleteRow(session, flow);
+    final flow = consumed.single;
 
     final now = DateTime.now().toUtc();
     if (now.isAfter(flow.expires)) {
@@ -212,6 +218,10 @@ class AuthService {
         config: config,
         code: code,
         codeVerifier: flow.codeVerifier,
+        // The one this flow's authorization request carried, which the token
+        // request has to repeat exactly — the configured one may have changed
+        // since, if the public URL was edited while this person was signing in.
+        redirectUri: flow.redirectUri,
       );
     } catch (e) {
       session.log(
@@ -221,7 +231,7 @@ class AuthService {
       throw AuthFlowException(
         'The identity provider refused this sign-in. If this keeps happening, '
         'an administrator should check that the redirect URI registered with '
-        'the provider is exactly "${config.redirectUri}".',
+        'the provider is exactly "${flow.redirectUri}".',
         cause: e,
       );
     }
@@ -234,6 +244,8 @@ class AuthService {
     try {
       claims = IdTokenClaims.parse(tokens.idToken);
       claims.validate(
+        // Stored without its trailing slash; `validate` compares both sides
+        // that way, so a provider whose `iss` ends in `/` is accepted.
         issuer: config.issuer,
         clientId: config.clientId,
         nonce: flow.nonce,
@@ -422,7 +434,8 @@ class AuthService {
     if (authSession.isGuest) {
       // A guest exists only because this is a public instance. Once it is not,
       // their cookie must stop working — on an install that requires sign-in it
-      // would otherwise get straight past the gate.
+      // would otherwise get straight past the gate. `_sessionForCookie` already
+      // refuses it; repeated here because this is the check that matters most.
       if (!_runtime.config.publicMode) return null;
 
       final settings = await sl<SettingsService>().getSettings(session);
@@ -735,6 +748,14 @@ class AuthService {
     );
     if (authSession == null) return null;
     if (DateTime.now().toUtc().isAfter(authSession.expires)) return null;
+    // ⚠️ A guest exists only because this is a public instance, and a guest
+    // cookie must stop working the moment it is not — however public mode was
+    // switched off. Through Settings, the endpoint also revokes the sessions;
+    // through FLUMIP_PUBLIC_MODE=false and a restart, nothing had, and a web
+    // route that does not refuse guests itself (the SNP upload) went on
+    // accepting the cookie. Checked here so that every caller is covered:
+    // `acceptAsGuest` refuses outside public mode before it gets here anyway.
+    if (authSession.isGuest && !_runtime.config.publicMode) return null;
     return authSession;
   }
 
@@ -769,35 +790,62 @@ class AuthService {
     required List<String> departments,
     required DateTime now,
   }) async {
-    final existing = await FlumipUser.db.findFirstRow(
+    // ⚠️ Either spelling of the issuer finds the record. `iss` is checked
+    // without trailing slashes (see `IdTokenClaims.validate`), so a provider
+    // that changes between `https://idp/x` and `https://idp/x/` — an upgrade, a
+    // reconfiguration — still signs in the person it signed in before, rather
+    // than giving them a second identity without their projects. The record
+    // keeps the spelling it was created with; `_hasSignedInBefore` in
+    // `AuthRuntime` matches both the same way.
+    final base = OidcDiscovery.normaliseIssuer(issuer);
+    Future<FlumipUser?> find() => FlumipUser.db.findFirstRow(
       session,
-      where: (t) => t.issuer.equals(issuer) & t.subject.equals(subject),
+      where: (t) =>
+          (t.issuer.equals(base) | t.issuer.equals('$base/')) &
+          t.subject.equals(subject),
+      orderBy: (t) => t.id,
     );
-    if (existing != null) {
-      existing
-        ..email = email
-        ..lastLogin = now
-        // Overwritten, not merged: the provider is the authority on who is in
-        // what, so a group somebody was removed from has to disappear here too.
-        // Null rather than an empty list when the feature is off, so "not
-        // collected" stays distinguishable from "collected, and they are in
-        // nothing".
-        ..departments = departments.isEmpty ? null : departments;
-      if (displayName.isNotEmpty) existing.displayName = displayName;
-      return FlumipUser.db.updateRow(session, existing);
+
+    var existing = await find();
+    if (existing == null) {
+      // ⚠️ Conflicts ignored, not thrown: two first sign-ins of the same person
+      // at once (two tabs, a double-click on the provider's button) both find
+      // nothing above, and the second insert used to hit the unique identity
+      // index — a 500 after its flow was already consumed. The loser gets an
+      // empty list back and updates the winner's row below instead.
+      final inserted = await FlumipUser.db.insert(session, [
+        FlumipUser(
+          email: email,
+          subject: subject,
+          issuer: issuer,
+          displayName: displayName,
+          departments: departments.isEmpty ? null : departments,
+          created: now,
+          lastLogin: now,
+        ),
+      ], ignoreConflicts: true);
+      if (inserted.isNotEmpty) return inserted.single;
+      existing = await find();
+      if (existing == null) {
+        // Only if the conflicting row vanished in between — nothing deletes
+        // identities from a provider, so this is not expected to happen.
+        throw AuthFlowException(
+          'Your sign-in collided with another one for the same account. '
+          'Please try again.',
+        );
+      }
     }
-    return FlumipUser.db.insertRow(
-      session,
-      FlumipUser(
-        email: email,
-        subject: subject,
-        issuer: issuer,
-        displayName: displayName,
-        departments: departments.isEmpty ? null : departments,
-        created: now,
-        lastLogin: now,
-      ),
-    );
+    existing
+      ..email = email
+      ..lastLogin = now
+      // Overwritten, not merged: the provider is the authority on who is in
+      // what, so a group somebody was removed from has to disappear here too.
+      // Null rather than an empty list when the feature is off, so "not
+      // collected" stays distinguishable from "collected, and they are in
+      // nothing".
+      ..departments = departments.isEmpty ? null : departments;
+    if (displayName.isNotEmpty) existing.displayName = displayName;
+    return FlumipUser.db.updateRow(session, existing);
   }
 
   static DateTime _earliest(DateTime a, DateTime b) => a.isBefore(b) ? a : b;

@@ -282,10 +282,18 @@ class SnpService {
   /// Called at the end of `GenomeService.collectGenomes` — so the existing
   /// "Collect Genomes" button covers both — and once at boot, so an import
   /// interrupted by a restart does not sit at `downloading` forever.
-  Future<void> collectCustomSnps(Session session) async {
+  ///
+  /// [atBoot] is for that one call. ⚠️ Without it, an interrupted import is only
+  /// failed once its heartbeat is [stuckImportAfter] old — and after a restart
+  /// the heartbeat is seconds old, so the boot pass did nothing and the row read
+  /// `downloading` for half an hour, during which `retryImport` and
+  /// `cancelUpload` both refused it. At boot nothing in this process can still
+  /// be importing (the job died with the old one), so the heartbeat is no
+  /// evidence of anything and every `downloading`/`indexing` row is failed.
+  Future<void> collectCustomSnps(Session session, {bool atBoot = false}) async {
     session.log('Collecting custom SNPs', level: LogLevel.info);
     await _discoverDropIns(session);
-    await _reconcileRows(session);
+    await _reconcileRows(session, atBoot: atBoot);
     await _sweep(session);
     session.log('Custom SNP collection completed', level: LogLevel.info);
   }
@@ -355,11 +363,11 @@ class SnpService {
   /// Covers globals too, which fixes a long-standing gap: the scanner only ever
   /// *inserted*, so a re-downloaded or renamed VCF left `vcfPath` and `size`
   /// stale forever.
-  Future<void> _reconcileRows(Session session) async {
+  Future<void> _reconcileRows(Session session, {required bool atBoot}) async {
     final all = await Snp.db.find(session, where: (t) => t.id > 0);
     for (final snp in all) {
       try {
-        await _reconcileOne(session, snp);
+        await _reconcileOne(session, snp, atBoot: atBoot);
       } catch (e, stackTrace) {
         session.log(
           'Could not reconcile SNP ${snp.id}; leaving it as it is.',
@@ -371,7 +379,11 @@ class SnpService {
     }
   }
 
-  Future<void> _reconcileOne(Session session, Snp snp) async {
+  Future<void> _reconcileOne(
+    Session session,
+    Snp snp, {
+    required bool atBoot,
+  }) async {
     // Bytes that have not arrived yet belong to whatever is fetching them, and
     // their files legitimately do not exist, so there is nothing on disk worth
     // comparing against. Everything else is decided by looking at the files.
@@ -380,7 +392,7 @@ class SnpService {
       return;
     }
     if (snp.status == SnpImportStatus.downloading) {
-      await _failIfStale(session, snp);
+      await _failIfStale(session, snp, atBoot: atBoot);
       return;
     }
 
@@ -420,7 +432,7 @@ class SnpService {
       // is simply gone. Without this check a reconcile would keep overwriting the
       // status of a job that is still working.
       if (snp.status == SnpImportStatus.indexing) {
-        await _failIfStale(session, snp);
+        await _failIfStale(session, snp, atBoot: atBoot);
         return;
       }
       // Self-heal: the index can simply be rebuilt. Done inline, because a
@@ -428,7 +440,7 @@ class SnpService {
       // that has actually lost its index — not on every pass.
       snp.vcfPath = found.vcf!.path;
       snp.tbiPath = '';
-      await Snp.db.updateRow(session, snp);
+      await Snp.db.updateRow(session, snp, columns: _importColumns);
       session.log(
         'SNP ${snp.id} has lost its tabix index; rebuilding it.',
         level: LogLevel.warning,
@@ -445,6 +457,21 @@ class SnpService {
         snp.status == SnpImportStatus.ready;
     if (unchanged) return;
 
+    // ⚠️ A row that is not already `ready` has its VCF looked at before it is
+    // promoted. Both files being present says nothing about the bytes: a set
+    // that failed [vcfProblem] (plain gzip, a truncated BGZF) keeps its files on
+    // disk, so without this the very next reconcile — every boot, every
+    // "Collect Genomes", every Recheck — declared it ready, the pickers offered
+    // it, and mipgen died on it. A `ready` row was checked on its way in, and
+    // only its paths or size are being refreshed here.
+    if (snp.status != SnpImportStatus.ready) {
+      final problem = await vcfProblem(found.vcf!);
+      if (problem != null) {
+        await _fail(session, snp, problem);
+        return;
+      }
+    }
+
     snp
       ..vcfPath = found.vcf!.path
       ..tbiPath = found.tbi!.path
@@ -452,7 +479,7 @@ class SnpService {
       ..status = SnpImportStatus.ready
       ..statusMessage = ''
       ..statusUpdated = DateTime.now().toUtc();
-    await Snp.db.updateRow(session, snp);
+    await Snp.db.updateRow(session, snp, columns: _importColumns);
     session.log('Refreshed SNP ${snp.id} from disk', level: LogLevel.info);
   }
 
@@ -500,9 +527,16 @@ class SnpService {
   /// The only way to notice work that died with the process that was doing it:
   /// nothing else is left to write a terminal state, so a `downloading` or
   /// `indexing` row would otherwise sit there for good.
-  Future<void> _failIfStale(Session session, Snp snp) async {
+  ///
+  /// [atBoot] skips the clock: see [collectCustomSnps].
+  Future<void> _failIfStale(
+    Session session,
+    Snp snp, {
+    required bool atBoot,
+  }) async {
     final beat = snp.statusUpdated;
-    if (beat != null &&
+    if (!atBoot &&
+        beat != null &&
         DateTime.now().toUtc().difference(beat) < stuckImportAfter) {
       return;
     }
@@ -541,6 +575,26 @@ class SnpService {
     // up here, and only one of them can be retried without the user doing
     // anything, so they must not read the same.
     final fromUrl = snp.sourceVcfUrl?.isNotEmpty ?? false;
+
+    // ⚠️ An upload whose `PUT`s all landed but whose `finishUpload` never came
+    // (the tab closed between the last byte and that call) has its files right
+    // here, and used to be failed with "No files arrived" all the same. Settle
+    // it the way `finishUpload` would have instead: [settleUpload] reads the
+    // directory and puts the VCF through [vcfProblem] before anything is
+    // called ready, so this promotes nothing unchecked. Only finished files
+    // count — [snpFilesIn] never sees a `.part` under `.incoming/`.
+    if (!fromUrl && snp.folder.isNotEmpty) {
+      final dir = Directory(snp.folder);
+      if (await dir.exists() && snpFilesIn(dir.listSync()).vcf != null) {
+        session.log(
+          'SNP ${snp.id} was left waiting with its files on disk; settling it.',
+          level: LogLevel.info,
+        );
+        await settleUpload(session, snp);
+        return;
+      }
+    }
+
     await _fail(
       session,
       snp,
@@ -607,6 +661,39 @@ class SnpService {
     await _fail(session, snp, message);
   }
 
+  /// Records that an upload was refused for being over [limit] bytes.
+  ///
+  /// The oversize counterpart of [failInterruptedUpload], called by the upload
+  /// route's 413 path. That path used to discard the partial file and answer
+  /// the browser, but leave the row at `pending` reading "Waiting for the
+  /// files" until the abandoned-upload timer settled it half an hour later —
+  /// and then with a message about a closed tab, which was not what happened.
+  Future<void> failOversizedUpload(
+    Session session,
+    int snpId,
+    int limit,
+  ) => failInterruptedUpload(
+    session,
+    snpId,
+    // A limit of nothing is a guest's set on a server that has since switched
+    // guest uploads off (see the route's `_limitFor`); "larger than 0 MB"
+    // would be true and useless.
+    limit <= 0
+        ? 'This server is no longer accepting files for this SNP set, so '
+              'nothing was saved.'
+        : 'That file is larger than the ${_sizeInWords(limit)} this server '
+              'accepts for an SNP set, so nothing was saved.',
+  );
+
+  /// [bytes] as a size somebody can read: whole MB below a gigabyte, GB with
+  /// one decimal above.
+  static String _sizeInWords(int bytes) {
+    const mb = 1024 * 1024;
+    const gb = 1024 * mb;
+    if (bytes >= gb) return '${(bytes / gb).toStringAsFixed(1)} GB';
+    return '${(bytes / mb).ceil()} MB';
+  }
+
   Future<void> _fail(Session session, Snp snp, String message) async {
     if (snp.status == SnpImportStatus.failed && snp.statusMessage == message) {
       return;
@@ -618,7 +705,7 @@ class SnpService {
       ..tbiPath = ''
       ..size = 0
       ..statusUpdated = DateTime.now().toUtc();
-    await Snp.db.updateRow(session, snp);
+    await Snp.db.updateRow(session, snp, columns: _importColumns);
     session.log(
       'SNP ${snp.id} marked failed: $message',
       level: LogLevel.warning,
@@ -821,6 +908,25 @@ class SnpService {
       found = (vcf: found.vcf, tbi: null);
     }
 
+    // ⚠️ An index is only any use under the one name htslib looks for:
+    // `<vcf>.tbi`, beside it. `a.vcf.gz` with `b.vcf.gz.tbi` used to settle as
+    // ready because *some* index was present, and the design then failed later
+    // with tabix's own words about a missing index. Discarded and rebuilt rather
+    // than renamed into place — the same thing the guest branch above does —
+    // because a differently named index may well be for a different file, and an
+    // index that does not match its VCF is worse than none: tabix builds a
+    // correct one in seconds.
+    final tbi = found.tbi;
+    if (tbi != null && tbi.path != '${found.vcf!.path}.tbi') {
+      await tbi.delete();
+      session.log(
+        'Discarded index ${tbi.uri.pathSegments.last} in SNP ${snp.id}: it is '
+        'not named after ${found.vcf!.uri.pathSegments.last}. Rebuilding it.',
+        level: LogLevel.warning,
+      );
+      found = (vcf: found.vcf, tbi: null);
+    }
+
     // ⚠️ Checked on *both* branches. When an index was uploaded alongside the
     // VCF, tabix never runs — so without this, nothing whatsoever would look at
     // the bytes, and a truncated VCF would be marked ready on the strength of
@@ -838,14 +944,14 @@ class SnpService {
         ..status = SnpImportStatus.ready
         ..statusMessage = ''
         ..statusUpdated = DateTime.now().toUtc();
-      await Snp.db.updateRow(session, snp);
+      await Snp.db.updateRow(session, snp, columns: _importColumns);
       session.log('Upload of SNP ${snp.id} finished', level: LogLevel.info);
       return;
     }
 
     // No index was sent, so build one.
     snp.tbiPath = '';
-    await Snp.db.updateRow(session, snp);
+    await Snp.db.updateRow(session, snp, columns: _importColumns);
     await buildTabixIndex(session, snp);
   }
 
@@ -958,7 +1064,7 @@ class SnpService {
           ..status = SnpImportStatus.ready
           ..statusMessage = ''
           ..statusUpdated = DateTime.now().toUtc();
-        await Snp.db.updateRow(session, snp);
+        await Snp.db.updateRow(session, snp, columns: _importColumns);
         session.log('Imported SNP $snpId from its URLs', level: LogLevel.info);
         return;
       }
@@ -966,7 +1072,7 @@ class SnpService {
       // No index was given, so build one. Inline rather than on another future
       // call: this one is already off the request path, and splitting it would
       // only add a state in which nothing owns the work.
-      await Snp.db.updateRow(session, snp);
+      await Snp.db.updateRow(session, snp, columns: _importColumns);
       await buildTabixIndex(session, snp);
     } on SnpDownloadException catch (e) {
       await _fail(session, snp, e.message);
@@ -1019,7 +1125,7 @@ class SnpService {
           ..bytesDownloaded = received
           ..totalBytes = total ?? 0
           ..statusUpdated = DateTime.now().toUtc();
-        await Snp.db.updateRow(session, snp);
+        await Snp.db.updateRow(session, snp, columns: _importColumns);
       },
     );
 
@@ -1148,7 +1254,7 @@ class SnpService {
         ..status = SnpImportStatus.ready
         ..statusMessage = ''
         ..statusUpdated = DateTime.now().toUtc();
-      await Snp.db.updateRow(session, snp);
+      await Snp.db.updateRow(session, snp, columns: _importColumns);
       session.log('Indexed SNP ${snp.id}', level: LogLevel.info);
     } catch (e, stackTrace) {
       session.log(
@@ -1172,8 +1278,29 @@ class SnpService {
       ..status = status
       ..statusMessage = message
       ..statusUpdated = DateTime.now().toUtc();
-    await Snp.db.updateRow(session, snp);
+    await Snp.db.updateRow(session, snp, columns: _importColumns);
   }
+
+  /// The columns an import, an upload settling or a reconcile may write.
+  ///
+  /// ⚠️ **Every status write in this service goes through this list**, never a
+  /// whole-row `updateRow`. These writes all act on a [Snp] loaded at the start
+  /// of something long — a download that heartbeats every couple of seconds for
+  /// an hour, a tabix run, a `getDirSize` over a large tree — and writing the
+  /// whole row back silently undid any `renameSnp` or `setShared` that landed in
+  /// between. The worst case was a set its owner had just made private again
+  /// going straight back to shared. Name, description, sharing and ownership are
+  /// the endpoints' to write, and are deliberately absent here.
+  static List<Column> _importColumns(SnpTable t) => [
+    t.status,
+    t.statusMessage,
+    t.statusUpdated,
+    t.bytesDownloaded,
+    t.totalBytes,
+    t.vcfPath,
+    t.tbiPath,
+    t.size,
+  ];
 
   /// The first [count] bytes of [file], or fewer if it is shorter.
   ///

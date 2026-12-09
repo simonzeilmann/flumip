@@ -55,6 +55,20 @@ class Harness {
   /// Holds the next project read until completed.
   Completer<void>? loadGate;
   Object? actionThrows;
+
+  /// Thrown by the SNP set lookup, when set.
+  Object? snpThrows;
+
+  /// Hold "Create BED file" / "Generate MIPs" until completed.
+  Completer<void>? bedGate;
+  Completer<void>? generateGate;
+
+  /// What "Keep longer" answers with.
+  Project? extended;
+
+  /// The share token handed out, and the one a reset hands out.
+  String shareToken = 'tok';
+  String resetToken = 'new-tok';
   List<String> progress = const ['designing MIPs for BRCA1'];
   List<String> categories = const ['Homo sapiens'];
   List<Genome> genomes = const [];
@@ -89,6 +103,7 @@ class Harness {
       },
       loadSnp: (id) async {
         calls.add('snp $id');
+        if (snpThrows != null) throw snpThrows!;
         return snpFixture(id: id);
       },
       loadProgress: (id) async {
@@ -105,10 +120,12 @@ class Harness {
       },
       createBedFile: (id) async {
         calls.add('createBed $id');
+        await bedGate?.future;
         if (actionThrows != null) throw actionThrows!;
       },
       generateMips: (id, deleteExcessFiles) async {
         calls.add('generate $id delete=$deleteExcessFiles');
+        await generateGate?.future;
         if (actionThrows != null) throw actionThrows!;
       },
       loadGenomeCategories: () async {
@@ -126,18 +143,28 @@ class Harness {
       setGenome: (projectId, genomeId) async {
         calls.add('setGenome $genomeId');
         if (actionThrows != null) throw actionThrows!;
-        // The server records it, so the reload that follows sees the new one.
-        project.genome = genomeId;
+        // The server records it, so the reload that follows sees the new one
+        // — as a new copy, the way a real read arrives, not by changing the
+        // one the tile already holds.
+        project = project.copyWith(genome: genomeId);
       },
       setSnp: (projectId, snpId) async {
         calls.add('setSnp $snpId');
         if (actionThrows != null) throw actionThrows!;
-        project.snp = snpId;
+        // Not copyWith: it cannot set a field back to null.
+        project = Project.fromJson(project.toJson()..['snp'] = snpId);
       },
       setEmailNotification: (projectId, enabled) async {
         calls.add('notify $enabled');
         if (actionThrows != null) throw actionThrows!;
       },
+      extendProject: (id) async {
+        calls.add('extend $id');
+        if (actionThrows != null) throw actionThrows!;
+        return extended!;
+      },
+      getShareToken: (id) async => shareToken,
+      resetShareToken: (id) async => resetToken,
     );
     controller.messages.listen(messages.add);
   }
@@ -258,6 +285,60 @@ void main() {
       expect(h.controller.polling, isTrue);
       expect(h.controller.errorMessage, contains('blip'));
     });
+
+    test('⚠️ a good reload takes the "failed to reload" banner away', () async {
+      // One dropped poll — Wi-Fi, a laptop waking — left a red banner on every
+      // open tile although the data on it was current again.
+      final h = Harness()..loadThrows = Exception('blip');
+      addTearDown(h.controller.dispose);
+      await h.controller.toggleExpanded();
+      expect(h.controller.errorMessage, contains('blip'));
+
+      h.loadThrows = null;
+      await h.controller.refresh();
+
+      expect(h.controller.errorMessage, isNull);
+    });
+
+    test('an action\'s failure outlives a good reload', () async {
+      final h = Harness(project: projectFixture(genome: 3), expanded: true);
+      addTearDown(h.controller.dispose);
+      h.actionThrows = Exception('locked');
+      await h.controller.chooseGenome(genomeFixture(id: 7));
+      h.actionThrows = null;
+
+      await h.controller.refresh();
+
+      expect(h.controller.errorMessage, contains('locked'));
+    });
+
+    test('⚠️ an SNP set that has gone is not taken for the project', () async {
+      // Deleted by an administrator, so the read of it is "not found" — which
+      // the poll took to mean the *project* was gone, and stopped in silence.
+      // A running design then never showed that it had finished.
+      final h = Harness(
+        project: projectFixture(genome: 3, snp: 9, active: true),
+      )..snpThrows = FlumipFileNotFoundException(message: 'no such set');
+      addTearDown(h.controller.dispose);
+
+      await h.controller.toggleExpanded();
+
+      expect(h.controller.polling, isTrue);
+      expect(h.controller.errorMessage, isNull);
+      expect(h.controller.snp, isNull);
+      expect(h.controller.snpUnavailable, isTrue);
+    });
+
+    test('⚠️ an SNP set no longer shared does not stop the poll', () async {
+      final h = Harness(project: projectFixture(genome: 3, snp: 9))
+        ..snpThrows = ProjectAccessDeniedException(message: 'not shared');
+      addTearDown(h.controller.dispose);
+
+      await h.controller.toggleExpanded();
+
+      expect(h.controller.polling, isTrue);
+      expect(h.controller.errorMessage, isNull);
+    });
   });
 
   group('the genome and its SNP sets', () {
@@ -269,6 +350,22 @@ void main() {
 
       expect(h.controller.genome!.id, 3);
       expect(h.controller.snp!.id, 9);
+    });
+
+    test('⚠️ "No SNP set" is shown as none after the reload', () async {
+      // The reload asked for the SNP set the project had *before* it, and
+      // never cleared it: a run that used none read "SNP set: X".
+      final h = Harness(project: projectFixture(genome: 3, snp: 9));
+      addTearDown(h.controller.dispose);
+      await h.controller.toggleExpanded();
+      expect(h.controller.snp!.id, 9);
+      h.calls.clear();
+
+      await h.controller.setSnp(null);
+
+      expect(h.controller.snp, isNull);
+      expect(h.controller.snpUnavailable, isFalse);
+      expect(h.calls, isNot(contains('snp 9')));
     });
 
     test(
@@ -333,6 +430,27 @@ void main() {
           contains('snpsFor 7'),
           reason: 'refetched for the new one',
         );
+      },
+    );
+
+    test(
+      '⚠️ after "Change" the new genome stays, as the server has it',
+      () async {
+        // The reload used to read the old genome id and put its name back for
+        // up to a poll. The server also drops an SNP set of another build when
+        // the genome changes; the tile shows whatever the project now says.
+        final h = Harness(project: projectFixture(genome: 3, snp: 9));
+        addTearDown(h.controller.dispose);
+        await h.controller.toggleExpanded();
+        h.calls.clear();
+
+        h.project = h.project.copyWith(genome: 7);
+        h.project = Project.fromJson(h.project.toJson()..remove('snp'));
+        await h.controller.chooseGenome(genomeFixture(id: 7, name: 'hs1'));
+
+        expect(h.controller.genome!.id, 7);
+        expect(h.calls, isNot(contains('genome 3')));
+        expect(h.controller.snp, isNull);
       },
     );
 
@@ -414,6 +532,55 @@ void main() {
 
       expect(h.messages.single, 'This SNP set is not ready');
     });
+
+    test('⚠️ a second Generate while the first is out is not sent', () async {
+      // A double click sent two requests, and the second one's "already
+      // running" sat beside the success message.
+      final h = Harness();
+      addTearDown(h.controller.dispose);
+      final gate = h.generateGate = Completer<void>();
+
+      final first = h.controller.generateMips();
+      expect(h.controller.generating, isTrue);
+      await h.controller.generateMips();
+      gate.complete();
+      await first;
+
+      expect(h.calls.where((c) => c.startsWith('generate')), hasLength(1));
+      expect(h.messages, ['MIPs generation started successfully']);
+      expect(h.controller.generating, isFalse);
+    });
+
+    test(
+      '⚠️ a second "Create BED file" while one is out is not sent',
+      () async {
+        // The server rewrites genes.txt for every request, so two scripts ran
+        // on one file.
+        final h = Harness();
+        addTearDown(h.controller.dispose);
+        final gate = h.bedGate = Completer<void>();
+
+        final first = h.controller.createBedFile();
+        expect(h.controller.creatingBedFile, isTrue);
+        await h.controller.createBedFile();
+        gate.complete();
+        await first;
+
+        expect(h.calls.where((c) => c.startsWith('createBed')), hasLength(1));
+        expect(h.controller.creatingBedFile, isFalse);
+      },
+    );
+
+    test('a failed Generate can be pressed again', () async {
+      final h = Harness()..actionThrows = Exception('down');
+      addTearDown(h.controller.dispose);
+      await h.controller.generateMips();
+      h.actionThrows = null;
+
+      await h.controller.generateMips();
+
+      expect(h.calls.where((c) => c.startsWith('generate')), hasLength(2));
+    });
   });
 
   test('⚠️ a reload sent before Generate does not put "Failed" back', () async {
@@ -443,6 +610,39 @@ void main() {
     await tick;
 
     expect(ProjectState.of(h.controller.project), ProjectState.queued);
+  });
+
+  test('⚠️ a reload sent before "Keep longer" does not undo it', () async {
+    // `keepLonger` took the server's answer without superseding a poll
+    // already in flight, which then put the old expiry back for a cycle.
+    final h = Harness(
+      project: projectFixture()..expires = DateTime.utc(2026, 12, 10),
+      expanded: true,
+    );
+    addTearDown(h.controller.dispose);
+    await h.controller.refresh();
+
+    final gate = h.loadGate = Completer<void>();
+    final tick = h.controller.refresh();
+    final kept = h.extended = projectFixture()
+      ..expires = DateTime.utc(2026, 12, 24);
+    await h.controller.keepLonger();
+    gate.complete();
+    await tick;
+
+    expect(identical(h.controller.project, kept), isTrue);
+    expect(h.controller.polling, isTrue, reason: 'the poll goes on');
+  });
+
+  test('⚠️ a refused SNP choice makes the picker let go of it', () async {
+    final h = Harness(project: projectFixture(genome: 3, snp: 9));
+    addTearDown(h.controller.dispose);
+    final before = h.controller.snpChoiceRevision;
+    h.actionThrows = Exception('not ready');
+
+    await h.controller.setSnp(4);
+
+    expect(h.controller.snpChoiceRevision, isNot(before));
   });
 
   group('the genes', () {

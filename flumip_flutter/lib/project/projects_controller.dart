@@ -53,6 +53,10 @@ class ProjectsController extends ChangeNotifier {
   List<FlumipUserDto>? _assignableOwners;
   List<String> _assignableDepartments = const [];
   int? _openProjectId;
+
+  /// Whether the user has shut [_openProjectId]'s tile since it was opened.
+  bool _openProjectClosed = false;
+  int _revealSerial = 0;
   bool _disposed = false;
   Timer? _timer;
 
@@ -99,6 +103,28 @@ class ProjectsController extends ChangeNotifier {
   /// The project to open without a click: one just created, or one [reveal]ed by
   /// a search result.
   int? get openProjectId => _openProjectId;
+
+  /// Whether [projectId]'s tile should be open when it is built: it is
+  /// [openProjectId], and the user has not shut it since.
+  ///
+  /// ⚠️ Not just `== openProjectId`. That flag stayed set, so a revealed tile
+  /// the user had closed opened again every time it scrolled off screen and
+  /// back, and a rebuilt row ignored what the user last did with it.
+  bool shouldOpen(int projectId) =>
+      projectId == _openProjectId && !_openProjectClosed;
+
+  /// Changes on every [reveal], so a tile already on screen can open again
+  /// for a second search hit on the same project.
+  ///
+  /// ⚠️ [openProjectId] alone cannot say that: after the first reveal it
+  /// already is the id, so revealing again changed nothing and the tile —
+  /// closed by the user in between — stayed shut.
+  int get revealSerial => _revealSerial;
+
+  /// A tile was opened or closed by the user.
+  void tileToggled(int projectId, {required bool open}) {
+    if (projectId == _openProjectId) _openProjectClosed = !open;
+  }
 
   /// Whether a tick is actually pending. For tests.
   @visibleForTesting
@@ -200,6 +226,8 @@ class ProjectsController extends ChangeNotifier {
   /// already what happens to a just-created project under the newest-first sort.
   void reveal(int projectId) {
     _openProjectId = projectId;
+    _openProjectClosed = false;
+    _revealSerial++;
     _projects = _ordered(_projects);
     _notify();
   }
@@ -351,6 +379,7 @@ class ProjectsController extends ChangeNotifier {
   /// Records that [created] should open on the next build.
   Future<void> projectCreated(Project created) async {
     _openProjectId = created.id;
+    _openProjectClosed = false;
     await refresh();
   }
 

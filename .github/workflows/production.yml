@@ -10,6 +10,15 @@ on:
 permissions:
   contents: read
 
+# One deploy at a time: two pushes close together would otherwise run two
+# remote scripts against the same directories, container and unit at once.
+# Not cancel-in-progress, which could stop a deploy half-way through; a run
+# still waiting when a newer one arrives is dropped for it, which is fine,
+# as the newer one deploys the later commit.
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 jobs:
   # Checks live in checks.yml so this pipeline cannot drift from the others.
   checks:
@@ -158,7 +167,11 @@ jobs:
       # head, quoted by printf %q: never on a command line, where `ps` on either
       # machine would show them, and never pasted into the script as `${{ }}`,
       # where a `$` or a quote in a password became shell source. No `set -e`,
-      # as with ssh-action: the step fails if the last command does.
+      # as with ssh-action: the step fails if the last command does, which is
+      # the check that the service is running. The few commands a deploy must
+      # not carry on past (replacing the app, installing its unit) stop the
+      # script themselves with `|| exit 1`: a failed rm would make mv put the
+      # new app inside the old one, and the restart would run the old build.
       - name: Execute remote script
         env:
           POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PRODUCTION_KEY }}
@@ -196,12 +209,19 @@ jobs:
           # so a bare -p would put the database on the internet. Reach it from
           # elsewhere through an SSH tunnel.
           docker run -d --name postgres_production -e POSTGRES_USER=postgres -e POSTGRES_PASSWORD -e POSTGRES_DB=flumip_production -v flumip_production_data:/var/lib/postgresql -p 127.0.0.1:5432:5432 --restart unless-stopped postgres:18
-          rm -rf /var/www/flumip_production
-          mv ~/flumip_production/flumip_server/app /var/www/flumip_production
-          as_root cp /var/www/flumip_production/deployment/flumip_production.service /etc/systemd/system/
+          rm -rf /var/www/flumip_production || exit 1
+          mv ~/flumip_production/flumip_server/app /var/www/flumip_production || exit 1
+          as_root cp /var/www/flumip_production/deployment/flumip_production.service /etc/systemd/system/ || exit 1
           as_root systemctl enable flumip_production
           as_root systemctl daemon-reload
           as_root systemctl restart flumip_production
+          # The unit is Type=simple, so restart returns 0 as soon as the process
+          # is started, even one that dies on its config or the database a
+          # moment later. Give it time to, then fail the step unless it is still
+          # running (Restart=always shows a crash loop as activating or failed,
+          # not active). is-active needs no root for a system unit.
+          sleep 15
+          systemctl is-active --quiet flumip_production
           REMOTE
           } | ssh flumip-deploy 'bash -s'
 

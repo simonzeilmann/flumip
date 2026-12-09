@@ -346,6 +346,34 @@ void main() {
         );
       }, tags: ['integration']);
 
+      test('⚠️ refuses a set that is ready', () async {
+        // The app only offers Retry on a failed set, but through the API a
+        // ready URL import that designs are using could be fetched again over
+        // the top of itself.
+        final genome = await withTempTree();
+        final snp = await seedSnp(
+          session,
+          genome: genome.id,
+          custom: true,
+          status: SnpImportStatus.ready,
+        );
+        snp.sourceVcfUrl = 'https://example.org/x.vcf.gz';
+        await Snp.db.updateRow(session, snp);
+
+        await expectLater(
+          endpoints.snp.retryImport(sessionBuilder, snp.id!),
+          throwsA(
+            isA<ArgumentException>().having(
+              (e) => e.message,
+              'message',
+              contains('nothing to retry'),
+            ),
+          ),
+        );
+        final after = (await Snp.db.findById(session, snp.id!))!;
+        expect(after.status, SnpImportStatus.ready);
+      }, tags: ['integration']);
+
       test('an upload with nothing on disk has nothing to retry', () async {
         final genome = await withTempTree();
         final snp = await seedSnp(

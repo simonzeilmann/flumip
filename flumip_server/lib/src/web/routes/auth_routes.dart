@@ -269,6 +269,15 @@ class AuthSessionRoute extends Route {
       return _noSession('There is no sign-in cookie on this request.');
     }
 
+    final runtime = sl<AuthRuntime>();
+    if (!honoursSessionCookies(
+      enforcing: runtime.isEnforcing,
+      canSignIn: runtime.canSignIn,
+      publicMode: runtime.config.publicMode,
+    )) {
+      return _noSession('Sign-in is switched off on this server.');
+    }
+
     final IssuedApiToken? issued;
     try {
       issued = await sl<AuthService>().issueApiToken(session, cookie);
@@ -482,3 +491,25 @@ bool flowCookieMatches(String? cookie, String state) {
   if (cookie == null || cookie.isEmpty || state.isEmpty) return false;
   return constantTimeEquals(utf8.encode(cookie), utf8.encode(state));
 }
+
+/// Whether `/auth/session` may trade a session cookie for a bearer at all.
+///
+/// ⚠️ Not when the server offers no sign-in, is not public and enforces
+/// nothing — which is where `FLUMIP_AUTH_ENABLED=false` and a restart (the
+/// documented escape) leave it. Switching sign-in off that way revokes nothing,
+/// so the sessions from before stay in the table for up to
+/// [AuthService.sessionLifetime], and the app, which asks this route once at
+/// startup whatever `auth/config` says, would come up signed in as that
+/// identity — administrator included — on a server that authenticates nobody.
+///
+/// Every other state honours them: while enforcing (including
+/// `AuthRuntime`'s enforcing-without-discovery after a restart during a
+/// provider outage, which is why the app asks at all), whenever a sign-in is
+/// possible, and on a public instance, whose guests live on cookies. There is
+/// no "sign-in optional" state this closes: with sign-in and public mode off
+/// the runtime does not fetch discovery, so `canSignIn` is false there anyway.
+bool honoursSessionCookies({
+  required bool enforcing,
+  required bool canSignIn,
+  required bool publicMode,
+}) => enforcing || canSignIn || publicMode;

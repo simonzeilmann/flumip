@@ -85,14 +85,32 @@ class ProjectTileController extends ChangeNotifier {
   /// red error screen over the whole tab.
   Genome? _genome;
 
-  /// The project's chosen SNP set, or null while it is still being fetched.
+  /// The project's chosen SNP set, or null when it has none, while it is
+  /// still being fetched, or when it could not be read — see [snpUnavailable].
   Snp? _snp;
+
+  /// Whether the project names an SNP set this caller could not read: deleted,
+  /// or no longer shared with them.
+  bool _snpUnavailable = false;
+
+  /// Bumped whenever a chosen SNP set was not taken, so the picker can drop the
+  /// choice it is still showing; see [snpChoiceRevision].
+  int _snpChoiceRevision = 0;
 
   /// Cached so the `FutureBuilder` does not fire a fresh query on every rebuild
   /// — and this tile rebuilds every few seconds while a design runs.
   Future<List<Snp>>? _snpsForGenome;
 
   String? _errorMessage;
+
+  /// Whether [_errorMessage] is a failed reload, which the next good reload
+  /// takes away — unlike an action's failure, which stays until dismissed.
+  bool _errorIsReload = false;
+
+  /// An action in flight, so a second click cannot send it again.
+  bool _creatingBedFile = false;
+  bool _generating = false;
+
   Timer? _timer;
   bool _disposed = false;
 
@@ -108,7 +126,22 @@ class ProjectTileController extends ChangeNotifier {
   ProjectOptions get options => _options;
   Genome? get genome => _genome;
   Snp? get snp => _snp;
+
+  /// True when the project names an SNP set that could not be read — it was
+  /// deleted, or its owner stopped sharing it. [snp] is null then.
+  bool get snpUnavailable => _snpUnavailable;
+
+  /// Changes whenever an SNP choice was refused, so the picker can go back to
+  /// showing the project's own.
+  int get snpChoiceRevision => _snpChoiceRevision;
+
   String? get errorMessage => _errorMessage;
+
+  /// Whether "Create BED file" is waiting for the server.
+  bool get creatingBedFile => _creatingBedFile;
+
+  /// Whether "Generate MIPs" is waiting for the server to accept the run.
+  bool get generating => _generating;
   MipgenProgress get progress => _progress;
   bool get expanded => _expanded;
   bool get deleteExcessFiles => _deleteExcessFiles;
@@ -129,12 +162,24 @@ class ProjectTileController extends ChangeNotifier {
     _notify();
   }
 
+  /// Takes a copy the server has just returned for an action here.
+  ///
+  /// ⚠️ Unlike [adopt], this supersedes every reload in flight: one sent before
+  /// "Keep longer" would land after it and put the old expiry back until the
+  /// next tick. Their timer goes with them, so the poll is re-armed here.
+  void _adoptOwn(Project project) {
+    ++_reloads;
+    adopt(project);
+    _rearm();
+  }
+
   Future<void> toggleExpanded() async {
     _expanded = !_expanded;
     // The genome and SNP are reloaded on open; drop them so a stale one cannot
     // flash under the new heading.
     _genome = null;
     _snp = null;
+    _snpUnavailable = false;
     _snpsForGenome = null;
     _notify();
 
@@ -158,22 +203,31 @@ class ProjectTileController extends ChangeNotifier {
     final reload = ++_reloads;
     bool overtaken() => reload != _reloads || _disposed;
     try {
+      // ⚠️ Every id below comes from the project just read, not from
+      // `_project`, the copy from before it. Reading the old ids kept a cleared
+      // SNP set on screen ("SNP set: X" under a run that used none), brought
+      // the previous genome back after "Change", and asked for a set that may
+      // be gone — and that answer was taken for the *project* being gone.
       final project = await _loadProject(_project.id!);
-      final options = await _loadOptions(_project.options);
-      Genome? genome;
-      if (_project.genome != null) {
-        genome = await _loadGenome(_project.genome!);
-      }
-      Snp? snp;
-      if (_project.snp != null) {
-        snp = await _loadSnp(_project.snp!);
-      }
+      final options = await _loadOptions(project.options);
+      final genome = await _lookUp(project.genome, _loadGenome);
+      final snp = await _lookUp(project.snp, _loadSnp);
       if (overtaken()) return;
 
+      if (project.genome != _genome?.id) _snpsForGenome = null;
       _project = project;
       _options = options;
-      if (genome != null) _genome = genome;
-      if (snp != null) _snp = snp;
+      // One that could not be read this time is kept only if the project
+      // still names that same one — a blip should not blank it — and is
+      // otherwise dropped rather than left showing the previous choice.
+      _genome = genome ?? (project.genome == _genome?.id ? _genome : null);
+      _snp = snp ?? (project.snp == _snp?.id ? _snp : null);
+      _snpUnavailable = project.snp != null && _snp == null;
+      if (_errorIsReload) {
+        // Current again, so the banner saying it was not is no longer true.
+        _errorMessage = null;
+        _errorIsReload = false;
+      }
       _notify();
 
       // Only while something is actually being written, so a finished project
@@ -194,8 +248,10 @@ class ProjectTileController extends ChangeNotifier {
       }
       // A deleted project needs no error at all — the row is on its way out.
       if (_isGone(e)) return;
-      _errorMessage = 'Failed to reload project: ${describeError(e)}';
-      _notify();
+      _showError(
+        'Failed to reload project: ${describeError(e)}',
+        isReload: true,
+      );
       if (!isAccessDenied(e)) _rearm();
     }
   }
@@ -205,6 +261,28 @@ class ProjectTileController extends ChangeNotifier {
   /// The poll and the delete race by nature: a tick can be in flight when the
   /// row is removed, and the answer comes back as "not found".
   static bool _isGone(Object error) => error is FlumipFileNotFoundException;
+
+  /// Reads the genome or SNP set [id] names, or null when there is none or it
+  /// cannot be read.
+  ///
+  /// ⚠️ Never throws. The project itself was just read, so a refusal or a
+  /// "not found" here is about the genome or the set — an SNP set deleted by an
+  /// administrator, or no longer shared — and must not stop the poll or be
+  /// taken by [_isGone] for the project having been deleted.
+  static Future<T?> _lookUp<T>(int? id, Future<T> Function(int id) load) async {
+    if (id == null) return null;
+    try {
+      return await load(id);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _showError(String message, {bool isReload = false}) {
+    _errorMessage = message;
+    _errorIsReload = isReload;
+    _notify();
+  }
 
   /// Reads the progress file, best-effort.
   ///
@@ -253,7 +331,16 @@ class ProjectTileController extends ChangeNotifier {
     failure: 'Failed to remove gene',
   );
 
+  /// Builds the BED file.
+  ///
+  /// ⚠️ Ignored while one is already being built. The server rewrites the
+  /// project's genes.txt for every request, so a double click ran two scripts
+  /// on one file and could put "None of these genes were found" beside the
+  /// success message.
   Future<void> createBedFile() async {
+    if (_creatingBedFile) return;
+    _creatingBedFile = true;
+    _notify();
     try {
       await _createBedFile(_project.id!);
       await refresh();
@@ -271,23 +358,38 @@ class ProjectTileController extends ChangeNotifier {
       _say(e.message);
     } catch (e) {
       _say('Failed to create BED file: ${describeError(e)}');
+    } finally {
+      _creatingBedFile = false;
+      _notify();
     }
   }
 
+  /// Starts the design.
+  ///
+  /// ⚠️ Ignored while a start is in flight, and the button stays disabled
+  /// until the reload shows the run: a second click used to send a second
+  /// request, whose "already running" refusal then sat beside the success.
   Future<void> generateMips() async {
+    if (_generating) return;
+    _generating = true;
+    _notify();
     try {
       await _generateMips(_project.id!, _deleteExcessFiles);
-      // ⚠️ Not awaited. The refresh is what starts the poll, and the message
-      // should appear the moment the run is accepted rather than a round trip
-      // later.
-      refresh();
+      // ⚠️ Awaited only after the message. The refresh is what starts the
+      // poll, and the message should appear the moment the run is accepted
+      // rather than a round trip later.
+      final reloaded = refresh();
       _say('MIPs generation started successfully');
+      await reloaded;
     } on FlumipFileNotFoundException catch (e) {
       _say(e.message);
     } on ArgumentException catch (e) {
       _say(e.message);
     } catch (e) {
       _say('Failed to generate MIPs: ${describeError(e)}');
+    } finally {
+      _generating = false;
+      _notify();
     }
   }
 
@@ -296,7 +398,7 @@ class ProjectTileController extends ChangeNotifier {
     final extend = _extendProject;
     if (extend == null) return;
     try {
-      adopt(await extend(_project.id!));
+      _adoptOwn(await extend(_project.id!));
       _say('This project will be kept longer.');
     } catch (e) {
       _say('Could not keep the project longer: ${describeError(e)}');
@@ -308,7 +410,7 @@ class ProjectTileController extends ChangeNotifier {
     final set = _setKeptIndefinitely;
     if (set == null) return;
     try {
-      adopt(await set(_project.id!, kept));
+      _adoptOwn(await set(_project.id!, kept));
       _say(
         kept
             ? 'This project is now kept indefinitely.'
@@ -355,9 +457,7 @@ class ProjectTileController extends ChangeNotifier {
       await _setEmailNotification(_project.id!, enabled);
       await refresh();
     } catch (e) {
-      _errorMessage =
-          'Failed to change email notification: ${describeError(e)}';
-      _notify();
+      _showError('Failed to change email notification: ${describeError(e)}');
     }
   }
 
@@ -381,16 +481,14 @@ class ProjectTileController extends ChangeNotifier {
     try {
       await _setGenome(_project.id!, picked.id!);
     } catch (e) {
-      _errorMessage = 'Failed to set genome: ${describeError(e)}';
-      _notify();
+      _showError('Failed to set genome: ${describeError(e)}');
       return;
     }
     await refresh();
   }
 
   void reportGenomeLoadFailure(Object error) {
-    _errorMessage = 'Could not load genomes: ${describeError(error)}';
-    _notify();
+    _showError('Could not load genomes: ${describeError(error)}');
   }
 
   /// Sets the project's SNP set, or clears it when [snpId] is null.
@@ -399,6 +497,9 @@ class ProjectTileController extends ChangeNotifier {
       await _setSnp(_project.id!, snpId);
       await refresh();
     } catch (e) {
+      // The picker still shows the refused choice; this makes it let go.
+      _snpChoiceRevision++;
+      _notify();
       _say('Could not set the SNP set: ${describeError(e)}');
     }
   }
@@ -429,6 +530,7 @@ class ProjectTileController extends ChangeNotifier {
 
   void dismissError() {
     _errorMessage = null;
+    _errorIsReload = false;
     _notify();
   }
 

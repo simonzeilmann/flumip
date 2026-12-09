@@ -69,18 +69,24 @@ class OidcClient {
   /// `redirect_uri` has to be sent again and has to match the one used in the
   /// authorization request exactly (RFC 6749 §4.1.3) — a mismatch here is the
   /// most common cause of `invalid_grant`.
+  ///
+  /// ⚠️ [redirectUri] is therefore the one recorded with the flow when the
+  /// authorization request was built (`AuthFlow.redirectUri`), **not**
+  /// `config.redirectUri`: the public URL can change while somebody is at the
+  /// provider, and the current one would then no longer match.
   Future<TokenResponse> exchangeCode({
     required OidcDiscovery discovery,
     required AuthConfig config,
     required String code,
     required String codeVerifier,
+    required String redirectUri,
   }) async {
     final json = await _http.postForm(
       discovery.tokenEndpoint,
       fields: {
         'grant_type': 'authorization_code',
         'code': code,
-        'redirect_uri': config.redirectUri,
+        'redirect_uri': redirectUri,
         'code_verifier': codeVerifier,
         // Also sent in the body, not only in the Basic header: some providers
         // require it there, and none object to the redundancy.

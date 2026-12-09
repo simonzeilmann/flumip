@@ -30,7 +30,13 @@ class AdminSettingsForm extends StatelessWidget {
     required this.onTestConnection,
     required this.onSendTestMail,
     this.header,
+    this.saved,
   });
+
+  /// The settings as last loaded or saved, or null where not known (most
+  /// tests). Only the SSO block reads it: its "Test connection" probes the
+  /// saved configuration, not the fields.
+  final Settings? saved;
 
   /// Shown above the first section: the usage overview, in the app.
   final Widget? header;
@@ -225,6 +231,14 @@ class AdminSettingsForm extends StatelessWidget {
         SwitchListTile(
           value: form.startTLS,
           title: const Text('Start TLS'),
+          // What the server does with it (`SmtpMailSender.serverFor`): the
+          // name alone suggests "off" means unencrypted, which it does not.
+          subtitle: const Text(
+            'On: mail is only sent over an encrypted connection with a valid '
+            'certificate. Off: encryption is used when the mail server offers '
+            'it, without checking its certificate. Port 465 is always '
+            'encrypted.',
+          ),
           contentPadding: EdgeInsets.zero,
           // ⚠️ The rebuild here is what the Checkbox this replaces omitted. That
           // was harmless only because it sat inside a ValueListenableBuilder and
@@ -308,6 +322,7 @@ class AdminSettingsForm extends StatelessWidget {
           buttonLabelController: form.oidcButtonLabel,
           status: authStatus,
           onTestConnection: onTestConnection,
+          saved: saved,
         ),
     ],
   );

@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
+import 'package:flumip_server/src/services/file_service.dart';
 import 'package:flumip_server/src/services/genome_service.dart';
 import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
@@ -24,6 +25,38 @@ class NoScheduleGenomeService extends GenomeService {
 
 // Single shared fake registered once (see mipgen_service_test.dart for why).
 final fake = FakeProcessRunner();
+
+/// [FileService] that runs [beforeSize] the first time it is asked for the size
+/// of [path], standing in for an edit that lands during a long directory walk.
+class HookedFileService extends FileService {
+  HookedFileService(this.path, this.beforeSize);
+
+  final String path;
+  Future<void> Function()? beforeSize;
+
+  @override
+  Future<int> getDirSize(String dirPath) async {
+    final hook = beforeSize;
+    if (dirPath == path && hook != null) {
+      beforeSize = null;
+      await hook();
+    }
+    return super.getDirSize(dirPath);
+  }
+}
+
+/// A genome tree whose FASTA directory holds only what a failed `bwa index`
+/// leaves behind. Returns the genome folder.
+String writeHalfIndexedGenome(String genomeDir) {
+  final hg38 = '$genomeDir/human/hg38';
+  Directory('$hg38/fa').createSync(recursive: true);
+  File('$hg38/refGene.txt').writeAsStringSync('gene\n');
+  File('$hg38/fa/hg38.fa').writeAsStringSync('>chr1\nACGT\n');
+  for (final ext in ['.fa.pac', '.fa.ann', '.fa.amb']) {
+    File('$hg38/fa/hg38$ext').writeAsStringSync('x');
+  }
+  return hg38;
+}
 
 /// Writes the five bwa index files (plus the .fa) into [faDir].
 void writeIndexedFa(String faDir) {
@@ -223,6 +256,116 @@ void main() {
       },
       tags: ['unit'],
     );
+
+    test('⚠️ leftover files from a failed bwa index do not mark it '
+        'indexing', () async {
+      // The scan used to set `indexing` from any bwa output at all, which is
+      // exactly what a failed build leaves. With no poller to clear it,
+      // indexFasta and deleteFastaIndex then refused the genome for good.
+      final base = createTempDir('collect');
+      final genomeDir = '${base.path}/genomes';
+      writeHalfIndexedGenome(genomeDir);
+      await overrideSettingsDirs(session, genomeDir: genomeDir);
+
+      // The first scan creates the row, the second is the one that reads an
+      // existing genome's files.
+      await genomeService.collectGenomes(session);
+      await genomeService.collectGenomes(session);
+
+      final g = (await genomeService.getAllGenomes(session)).single;
+      expect(g.indexing, isFalse);
+      expect(g.indexed, isFalse);
+    }, tags: ['unit']);
+
+    test('a genome stranded at indexing with no bwa running is '
+        'settled', () async {
+      // Rows the old scan already left stuck on real installs.
+      fake.reset();
+      final base = createTempDir('collect');
+      final genomeDir = '${base.path}/genomes';
+      writeHalfIndexedGenome(genomeDir);
+      await overrideSettingsDirs(session, genomeDir: genomeDir);
+      await genomeService.collectGenomes(session);
+      final stuck = (await genomeService.getAllGenomes(session)).single;
+      await Genome.db.updateRow(
+        session,
+        stuck
+          ..indexing = true
+          ..indexPID = 0,
+      );
+
+      await genomeService.collectGenomes(session);
+
+      final g = (await genomeService.getAllGenomes(session)).single;
+      expect(g.indexing, isFalse);
+      expect(g.indexed, isFalse);
+      expect(g.indexResults, 1, reason: 'reported as a failed build');
+    }, tags: ['unit']);
+
+    test(
+      '⚠️ a genome whose bwa index is still running is left alone',
+      () async {
+        fake.reset();
+        final base = createTempDir('collect');
+        final genomeDir = '${base.path}/genomes';
+        writeHalfIndexedGenome(genomeDir);
+        await overrideSettingsDirs(session, genomeDir: genomeDir);
+        await genomeService.collectGenomes(session);
+        final live = (await genomeService.getAllGenomes(session)).single;
+        await Genome.db.updateRow(
+          session,
+          live
+            ..indexing = true
+            ..indexPID = 321,
+        );
+        fake.stubRun(
+          'ps',
+          exitCode: 0,
+          stdout: 'bwa bwa index ${live.fastaPath}\n',
+        );
+
+        await genomeService.collectGenomes(session);
+
+        final g = (await genomeService.getAllGenomes(session)).single;
+        expect(g.indexing, isTrue);
+        expect(g.indexPID, 321);
+      },
+      tags: ['unit'],
+    );
+
+    test('⚠️ an edit made during the size walk is not reverted', () async {
+      // `getDirSize` over a genome tree can take minutes, and the scan wrote
+      // back the whole row it loaded before it.
+      final base = createTempDir('collect');
+      final genomeDir = '${base.path}/genomes';
+      final hg38 = '$genomeDir/human/hg38';
+      Directory(hg38).createSync(recursive: true);
+      File('$hg38/refGene.txt').writeAsStringSync('gene\n');
+      writeIndexedFa('$hg38/fa');
+      await overrideSettingsDirs(session, genomeDir: genomeDir);
+      await genomeService.collectGenomes(session);
+      final g = (await genomeService.getAllGenomes(session)).single;
+
+      sl.registerSingleton<FileService>(
+        HookedFileService(hg38, () async {
+          await genomeService.updateGenome(
+            session,
+            g.id!,
+            g.copyWith(active: !g.active, description: 'edited meanwhile'),
+          );
+        }),
+      );
+      try {
+        await genomeService.collectGenomes(session);
+      } finally {
+        sl.registerSingleton<FileService>(FileService());
+      }
+
+      final after = await genomeService.getGenome(session, g.id!);
+      expect(after.description, 'edited meanwhile');
+      expect(after.active, !g.active);
+      expect(after.indexed, isTrue);
+    }, tags: ['unit']);
 
     test('throws when the genome directory does not exist', () async {
       await overrideSettingsDirs(session, genomeDir: '/does/not/exist/xyz');

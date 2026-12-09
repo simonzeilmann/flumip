@@ -4,6 +4,8 @@ import 'package:flumip_flutter/ui/theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'settings_form_test.dart' show settingsFixture;
+
 /// The first automated coverage of two behaviours that had none, and that both
 /// fail *silently*: a field the environment has taken over must render
 /// read-only, and the write-only client secret must say whether one is stored.
@@ -46,6 +48,7 @@ Future<SsoControllers> pumpSso(
   WidgetTester tester, {
   AuthAdminStatusDto? status,
   VoidCallback? onTestConnection,
+  Settings? saved,
 }) async {
   final c = SsoControllers();
   tester.view.physicalSize = const Size(1000, 1400);
@@ -69,6 +72,7 @@ Future<SsoControllers> pumpSso(
             buttonLabelController: c.buttonLabel,
             status: status,
             onTestConnection: onTestConnection ?? () {},
+            saved: saved,
           ),
         ),
       ),
@@ -225,6 +229,85 @@ void main() {
 
       await tester.tap(find.text('Test connection'));
       expect(tested, isTrue);
+    });
+
+    group('⚠️ tests the saved settings, so', () {
+      const hint = 'Save first — this tests the saved settings.';
+      final saved = settingsFixture();
+
+      OutlinedButton testButton(WidgetTester tester) =>
+          tester.widget(find.widgetWithText(OutlinedButton, 'Test connection'));
+
+      /// The SSO block as loaded from [saved]: the fields match it.
+      Future<SsoControllers> pumpLoaded(WidgetTester tester) async {
+        final c = await pumpSso(
+          tester,
+          status: statusFixture(discoveryOk: true),
+          saved: saved,
+        );
+        c.issuer.text = saved.oidcIssuer;
+        c.clientId.text = saved.oidcClientId;
+        c.publicUrl.text = saved.authPublicUrl;
+        await tester.pump();
+        return c;
+      }
+
+      testWidgets('fields as saved: offered as before', (tester) async {
+        await pumpLoaded(tester);
+        expect(testButton(tester).onPressed, isNotNull);
+        expect(find.text(hint), findsNothing);
+        expect(find.textContaining('Reached the provider'), findsOneWidget);
+      });
+
+      testWidgets('a changed issuer: not offered, and says why', (
+        tester,
+      ) async {
+        // It used to report success — for the old issuer.
+        final c = await pumpLoaded(tester);
+        c.issuer.text = 'https://typo.example';
+        await tester.pump();
+
+        expect(testButton(tester).onPressed, isNull);
+        expect(find.text(hint), findsOneWidget);
+        expect(find.textContaining('Reached the provider'), findsNothing);
+
+        // Typing it back as it was offers it again.
+        c.issuer.text = '${saved.oidcIssuer} ';
+        await tester.pump();
+        expect(testButton(tester).onPressed, isNotNull);
+      });
+
+      testWidgets('a changed client ID or public URL counts too', (
+        tester,
+      ) async {
+        final c = await pumpLoaded(tester);
+        c.clientId.text = 'other';
+        await tester.pump();
+        expect(testButton(tester).onPressed, isNull);
+
+        c.clientId.text = saved.oidcClientId;
+        c.publicUrl.text = 'https://elsewhere.example';
+        await tester.pump();
+        expect(testButton(tester).onPressed, isNull);
+      });
+
+      testWidgets('a typed secret counts', (tester) async {
+        // First setup: everything filled in, nothing saved yet — the probe
+        // would say "incomplete" about a form that is not.
+        final c = await pumpLoaded(tester);
+        c.clientSecret.text = 's3cret';
+        await tester.pump();
+        expect(testButton(tester).onPressed, isNull);
+        expect(find.text(hint), findsOneWidget);
+      });
+
+      testWidgets('other fields do not', (tester) async {
+        final c = await pumpLoaded(tester);
+        c.allowedDomains.text = 'elsewhere.example';
+        c.scopes.text = 'openid';
+        await tester.pump();
+        expect(testButton(tester).onPressed, isNotNull);
+      });
     });
   });
 

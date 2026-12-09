@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/snp/picked_file.dart';
 import 'package:flumip_flutter/snp/snp_transport.dart';
 import 'package:flumip_flutter/snp/snp_upload_controller.dart';
@@ -186,6 +187,61 @@ void main() {
     await job;
 
     expect(controller[7]!.error, isNotNull);
+  });
+
+  group('⚠️ finishUpload outlasting the client\'s call timeout', () {
+    // The server runs tabix inside finishUpload — minutes for a big file — and
+    // the Serverpod client gives up after 20 s. Every byte is on the server by
+    // then, so a timeout is not a failed upload: the row's status says the rest.
+    Future<void> finishWith(Object error) async {
+      finishError = error;
+      final job = controller.start(snpId: 7, vcf: file('a.vcf.gz', 100));
+      await pumpEventQueue();
+      transport.puts.single.completer.complete();
+      await job;
+    }
+
+    test('a client timeout leaves the row to speak for itself', () async {
+      await finishWith(
+        const ServerpodClientNetworkException('Request timed out.'),
+      );
+      expect(controller[7], isNull);
+    });
+
+    test('so does a bare TimeoutException', () async {
+      await finishWith(TimeoutException('finishUpload'));
+      expect(controller[7], isNull);
+    });
+
+    test('and a proxy\'s gateway timeout', () async {
+      await finishWith(ServerpodClientUnknownHttpException('', 504));
+      expect(controller[7], isNull);
+    });
+
+    test('a refusal the server sent is still reported, readably', () async {
+      await finishWith(ArgumentException(message: 'No VCF arrived.'));
+      expect(controller[7]!.error, 'No VCF arrived.');
+    });
+
+    test('the job is marked finishing once every byte has gone', () async {
+      final finishing = Completer<void>();
+      controller = SnpUploadController(
+        transport: transport,
+        finishUpload: (_) => finishing.future,
+      );
+      final job = controller.start(snpId: 7, vcf: file('a.vcf.gz', 100));
+      await pumpEventQueue();
+      expect(controller[7]!.finishing, isFalse);
+
+      transport.puts.single.completer.complete();
+      await pumpEventQueue();
+      expect(controller[7]!.finishing, isTrue);
+
+      controller.cancel(7);
+      finishing.complete();
+      await job;
+      expect(controller[7], isNull, reason: 'nothing was left to cancel');
+    });
   });
 
   test('anyLive reflects whether something is still moving', () async {

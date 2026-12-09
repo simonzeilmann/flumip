@@ -31,8 +31,14 @@ class RecordingGenomeService extends GenomeService {
 }
 
 class RecordingMipgenService extends MipgenService {
+  RecordingMipgenService({this.finishError});
+
+  /// Thrown from [mipgenIsFinished], when set.
+  final Object? finishError;
+
   bool scheduled = false;
   bool finished = false;
+  Duration? delay;
   @override
   Future<void> scheduleMipgenProgressCheck(
     Session session,
@@ -40,11 +46,13 @@ class RecordingMipgenService extends MipgenService {
     Duration delay = const Duration(seconds: 10),
   }) async {
     scheduled = true;
+    this.delay = delay;
   }
 
   @override
   Future<void> mipgenIsFinished(Session session, Project projectModel) async {
     finished = true;
+    if (finishError != null) throw finishError!;
   }
 }
 
@@ -139,6 +147,55 @@ void main() {
       expect(recording.finished, isTrue);
       expect(recording.scheduled, isFalse);
     }, tags: ['integration']);
+
+    // ⚠️ Serverpod 4.1 does not retry a future call that throws: it logs it
+    // and deletes the entry. A throw here ended the poll chain with the
+    // project still `active`, holding a run slot for good.
+    test(
+      'CheckMipgenProgress tries again later when ps itself fails',
+      () async {
+        final recording = RecordingMipgenService();
+        sl.registerSingleton<MipgenService>(recording);
+        final project = await seedProject(
+          session,
+          options: 1,
+          pid: 1234,
+          active: true,
+        );
+        fake.stubRun('ps', exitCode: 2, stderr: 'ps: broken');
+
+        await CheckMipgenProgressFutureCall().run(session, project);
+
+        expect(recording.scheduled, isTrue);
+        expect(recording.delay, progressCheckRetryDelay);
+        expect(recording.finished, isFalse);
+      },
+      tags: ['integration'],
+    );
+
+    test(
+      'CheckMipgenProgress tries again later when finishing fails',
+      () async {
+        final recording = RecordingMipgenService(
+          finishError: StateError('database went away'),
+        );
+        sl.registerSingleton<MipgenService>(recording);
+        final project = await seedProject(
+          session,
+          options: 1,
+          pid: 1234,
+          active: true,
+        );
+        fake.stubRun('ps', exitCode: 1, stdout: '');
+
+        await CheckMipgenProgressFutureCall().run(session, project);
+
+        expect(recording.finished, isTrue);
+        expect(recording.scheduled, isTrue);
+        expect(recording.delay, progressCheckRetryDelay);
+      },
+      tags: ['integration'],
+    );
 
     // Serverpod 4 delivers future calls at least once, so both polls have to be
     // safe to run twice. These two tests are the guard: without them a

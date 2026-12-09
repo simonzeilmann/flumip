@@ -51,16 +51,7 @@ class SmtpMailSender implements MailSender {
         ? null
         : settings.smtpPassword;
 
-    final server = SmtpServer(
-      settings.smtpServer,
-      port: settings.smtpPort,
-      username: user,
-      password: password,
-      // With startTLS enabled mailer upgrades the plain connection via
-      // STARTTLS (its default). With it disabled we have to explicitly allow
-      // an insecure connection, otherwise mailer refuses to send.
-      allowInsecure: !settings.startTLS,
-    );
+    final server = serverFor(settings, username: user, password: password);
 
     final message = mailer.Message()
       ..from = mailer.Address(settings.smtpFrom)
@@ -71,5 +62,42 @@ class SmtpMailSender implements MailSender {
     if (html != null) message.html = html;
 
     await mailer.send(message, server);
+  }
+
+  /// The `mailer` server description for [settings]. Separate so the TLS
+  /// decisions can be tested without an SMTP server.
+  ///
+  /// ⚠️ What mailer actually does, from its source (6.x `smtp_client.dart`,
+  /// `connection.dart`), since its option names suggest otherwise:
+  ///
+  /// - It **always** upgrades with STARTTLS when the server offers it, and
+  ///   verifies the certificate while doing so — whatever `allowInsecure` says.
+  /// - `allowInsecure` only permits carrying on in plaintext when the server
+  ///   offers no STARTTLS.
+  /// - Implicit TLS (port 465, "SMTPS") needs `ssl: true`; without it mailer
+  ///   speaks plaintext SMTP to a port expecting a TLS handshake, and times out
+  ///   waiting for a greeting.
+  ///
+  /// So the "Start TLS" switch means "TLS is required, with a valid
+  /// certificate" when on, and "TLS is used if the server offers it" when
+  /// off. Off therefore also skips the certificate check: a relay that
+  /// advertises STARTTLS with an internal-CA certificate failed the handshake
+  /// before, although plaintext — strictly less secure — was already
+  /// acceptable in that mode. Port 465 always means implicit TLS.
+  static SmtpServer serverFor(
+    Settings settings, {
+    String? username,
+    String? password,
+  }) {
+    final required = settings.startTLS;
+    return SmtpServer(
+      settings.smtpServer,
+      port: settings.smtpPort,
+      username: username,
+      password: password,
+      ssl: settings.smtpPort == 465,
+      allowInsecure: !required,
+      ignoreBadCertificate: !required,
+    );
   }
 }

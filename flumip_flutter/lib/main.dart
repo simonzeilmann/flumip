@@ -41,8 +41,16 @@ String _warnBeforeUnload(web.BeforeUnloadEvent event) {
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
-  // Read before anything can rewrite the address bar. See `share_link.dart`.
-  final sharedToken = shareTokenFrom(Uri.base);
+  // Read before anything can rewrite the address bar. See `share_link.dart`:
+  // the token is also kept in this tab's sessionStorage, so that a sign-in —
+  // which loses the fragment — does not lose the link.
+  const shareKey = 'flumip.shareToken';
+  final shareStash = ShareTokenStash(
+    read: () => web.window.sessionStorage.getItem(shareKey),
+    write: (token) => web.window.sessionStorage.setItem(shareKey, token),
+    remove: () => web.window.sessionStorage.removeItem(shareKey),
+  );
+  final sharedToken = shareStash.take(Uri.base);
 
   // Everything that needs a browser, handed to the rest of the app as plain
   // callbacks. This is the whole of what `services.dart` cannot do for itself.
@@ -69,10 +77,13 @@ void main() async {
 
   // A share link: opened once there is a session — on a public instance, after
   // the entry notice is accepted. The token is then dropped from the address
-  // bar, keeping the path, so a reload is an ordinary visit.
+  // bar, keeping the path, so a reload is an ordinary visit — and from the
+  // stash, whether it worked or not.
   createShareLinkOpener(
-    clearLink: () =>
-        web.window.history.replaceState(null, '', web.window.location.pathname),
+    clearLink: () {
+      shareStash.clear();
+      web.window.history.replaceState(null, '', web.window.location.pathname);
+    },
   ).start(sharedToken);
 
   // ⚠️ Warn before leaving with an upload in flight. Closing the tab aborts the

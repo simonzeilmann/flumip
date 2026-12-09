@@ -80,9 +80,10 @@ class UCSCTrackRoute extends Route {
       return notFound;
     }
 
-    if (track.isEmpty) {
-      return Response.notFound(body: Body.fromString("UCSC track is empty"));
-    }
+    // ⚠️ The same 404 as an unknown token, not a "track is empty" of its own:
+    // `readFileAsString` answers '' for a missing file, so a distinct message
+    // here told anyone probing that the token was real. See the class comment.
+    if (track.isEmpty) return notFound;
 
     return Response.ok(
       body: Body.fromString(track, mimeType: MimeType.plainText),

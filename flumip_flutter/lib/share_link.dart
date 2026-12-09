@@ -13,6 +13,63 @@ String? shareTokenFrom(Uri uri) {
   return match?.group(1);
 }
 
+/// Keeps a share-link token across a sign-in.
+///
+/// Signing in is a full-page round trip through the identity provider, and the
+/// server's callback lands on `/`: the `#/p/<token>` fragment does not survive
+/// it. Somebody who opened a share link while signed out used to sign in and
+/// find the shared project never opened.
+///
+/// So the token is also put in the tab's `sessionStorage` — same tab, survives
+/// the redirect, gone with the tab, and never sent anywhere, which keeps the
+/// fragment-only promise above. [take] reads it back when the address bar has
+/// no token; [clear] drops it once the link has been tried.
+///
+/// The storage is three callbacks so this runs on the Dart VM; `main.dart`
+/// hands in the browser's.
+class ShareTokenStash {
+  ShareTokenStash({
+    required this._read,
+    required this._write,
+    required this._remove,
+  });
+
+  final String? Function() _read;
+  final void Function(String token) _write;
+  final void Function() _remove;
+
+  static final _token = RegExp(r'^[A-Za-z0-9_-]+$');
+
+  /// The token to open: the one in [uri], stashed for the way back, or else
+  /// one stashed by an earlier load of this tab.
+  ///
+  /// ⚠️ Storage that refuses (a sandboxed frame, a privacy mode) costs only the
+  /// round trip, never the link in front of us — hence the swallowed errors.
+  String? take(Uri uri) {
+    final fromUrl = shareTokenFrom(uri);
+    if (fromUrl != null) {
+      try {
+        _write(fromUrl);
+      } catch (_) {}
+      return fromUrl;
+    }
+    try {
+      final stashed = _read();
+      // Only ever something this wrote, but it is storage a script could
+      // touch: anything that is not token-shaped is not one.
+      if (stashed != null && _token.hasMatch(stashed)) return stashed;
+    } catch (_) {}
+    return null;
+  }
+
+  /// Forgets the stashed token, once it has been redeemed or has failed.
+  void clear() {
+    try {
+      _remove();
+    } catch (_) {}
+  }
+}
+
 /// Opens the project a share link points at, once there is a session to open it
 /// with.
 ///

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flumip_flutter/settings/settings_tab.dart';
 import 'package:flumip_flutter/ui/theme.dart';
 import 'package:material_ui/material_ui.dart';
@@ -173,6 +175,79 @@ void main() {
 
     expect(find.text('Storage'), findsNothing);
     expect(find.text('No settings available'), findsOneWidget);
+  });
+
+  testWidgets("⚠️ coming back to the tab keeps an administrator's edits", (
+    tester,
+  ) async {
+    // `TabBarView` disposes the pages it is not showing; mounting the tab again
+    // used to reload the settings over whatever had been typed.
+    final h = Harness(access: accessFixture(isAdmin: true));
+    addTearDown(h.controller.dispose);
+    await pumpTab(tester, h);
+    await tester.pumpAndSettle();
+    h.controller.form.baseDir.text = '/edited';
+    h.controller.form.oidcClientSecret.text = 'typed-secret';
+
+    await tester.pumpWidget(const SizedBox());
+    await pumpTab(tester, h);
+    await tester.pumpAndSettle();
+
+    expect(find.text('Storage'), findsOneWidget);
+    expect(h.controller.form.baseDir.text, '/edited');
+    expect(h.controller.form.oidcClientSecret.text, 'typed-secret');
+  });
+
+  testWidgets('"Test connection" waits for an issuer change to be saved', (
+    tester,
+  ) async {
+    // The tab hands the saved settings down to the SSO block; the probe reads
+    // only those.
+    final h = Harness(access: accessFixture(isAdmin: true));
+    addTearDown(h.controller.dispose);
+    await pumpTab(tester, h);
+    await tester.pumpAndSettle();
+
+    OutlinedButton button() =>
+        tester.widget(find.widgetWithText(OutlinedButton, 'Test connection'));
+    expect(button().onPressed, isNotNull);
+
+    h.controller.form.oidcIssuer.text = 'https://typo.example';
+    await tester.pump();
+    expect(button().onPressed, isNull);
+    expect(
+      find.text('Save first — this tests the saved settings.'),
+      findsOneWidget,
+    );
+
+    await tester.ensureVisible(find.text('Update settings'));
+    await tester.tap(find.text('Update settings'));
+    await tester.pumpAndSettle();
+    expect(button().onPressed, isNotNull);
+  });
+
+  testWidgets('the save button is off while a save is running', (tester) async {
+    final h = Harness(access: accessFixture(isAdmin: true));
+    addTearDown(h.controller.dispose);
+    await pumpTab(tester, h);
+    await tester.pumpAndSettle();
+    h.controller.form.newPassword.text = 'brand-new';
+    final release = Completer<void>();
+    h.holdSettingsPassword = release.future;
+
+    FilledButton button() =>
+        tester.widget(find.widgetWithText(FilledButton, 'Update settings'));
+
+    await tester.tap(find.text('Update settings'));
+    await tester.pump();
+    expect(button().onPressed, isNull);
+    await tester.tap(find.text('Update settings'), warnIfMissed: false);
+    await tester.pump();
+
+    release.complete();
+    await tester.pumpAndSettle();
+    expect(button().onPressed, isNotNull);
+    expect(h.calls.where((c) => c.startsWith('settingsPassword')).length, 1);
   });
 
   testWidgets('⚠️ a controller passed in is not disposed by the tab', (

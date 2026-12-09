@@ -54,8 +54,25 @@ void main() {
       expect(validateVcfUrl('https://x.org/'), isNotNull);
     });
 
-    test('matching the extension ignores case', () {
-      expect(validateVcfUrl('https://x.org/A.VCF.GZ'), isNull);
+    // ⚠️ Was "matching the extension ignores case", pinning a lower-cased check.
+    // The server's `fileNameFromUrl` is case-sensitive, so that address passed
+    // the form and was then refused with "must end in .vcf.gz".
+    test('matching the extension is case-sensitive, like the server', () {
+      expect(validateVcfUrl('https://x.org/A.VCF.GZ'), isNotNull);
+      expect(validateVcfUrl('https://x.org/A.vcf.gz'), isNull);
+    });
+
+    test('⚠️ the file name in the address follows the upload rule', () {
+      // The server applies `snpUploadFileKind` to the decoded last segment.
+      final message = validateVcfUrl('https://x.org/My%20Panel.vcf.gz');
+      expect(message, contains('only letters, digits'));
+      expect(validateVcfUrl('https://x.org/_panel.vcf.gz'), isNotNull);
+      expect(validateVcfUrl('https://x.org/a..b.vcf.gz'), isNotNull);
+      expect(validateVcfUrl('https://x.org/.vcf.gz'), isNotNull);
+    });
+
+    test('a fragment does not matter to the VCF address', () {
+      expect(validateVcfUrl('https://x.org/a.vcf.gz#top'), isNull);
     });
   });
 
@@ -77,6 +94,21 @@ void main() {
     test('rejects a bad scheme', () {
       expect(validateTbiUrl('ftp://x.org/a.vcf.gz.tbi'), isNotNull);
     });
+
+    test('accepts a query string', () {
+      expect(validateTbiUrl('https://x.org/a.vcf.gz.tbi?token=abc'), isNull);
+    });
+
+    test('⚠️ a fragment is refused, as the server would, with a reason', () {
+      // The server checks the text before the first `?`, which a bare fragment
+      // leaves on the end.
+      expect(validateTbiUrl('https://x.org/a.vcf.gz.tbi#x'), contains('#'));
+    });
+
+    test('is case-sensitive and follows the name rule', () {
+      expect(validateTbiUrl('https://x.org/A.VCF.GZ.TBI'), isNotNull);
+      expect(validateTbiUrl('https://x.org/a%20b.vcf.gz.tbi'), isNotNull);
+    });
   });
 
   group('suggestTbiUrl', () {
@@ -90,6 +122,24 @@ void main() {
     test('trims first', () {
       expect(
         suggestTbiUrl('  https://x.org/a.vcf.gz  '),
+        'https://x.org/a.vcf.gz.tbi',
+      );
+    });
+
+    test('⚠️ appends .tbi to the path, keeping the query string', () {
+      // It used to append to the whole address: `?token=abc.tbi`, which the
+      // index check refuses, leaving Add disabled over an optional field.
+      final suggestion = suggestTbiUrl('https://x.org/a.vcf.gz?token=abc');
+      expect(suggestion, 'https://x.org/a.vcf.gz.tbi?token=abc');
+      expect(validateTbiUrl(suggestion!), isNull);
+    });
+
+    test('drops a fragment, which the server would refuse', () {
+      final suggestion = suggestTbiUrl('https://x.org/a.vcf.gz?t=1#top');
+      expect(suggestion, 'https://x.org/a.vcf.gz.tbi?t=1');
+      expect(validateTbiUrl(suggestion!), isNull);
+      expect(
+        suggestTbiUrl('https://x.org/a.vcf.gz#top'),
         'https://x.org/a.vcf.gz.tbi',
       );
     });
@@ -121,6 +171,24 @@ void main() {
       expect(validateVcfName('panel.gz'), isNotNull);
       expect(validateVcfName('panel.vcf.gz.tbi'), isNotNull);
     });
+
+    test('⚠️ a name the upload route refuses is caught here', () {
+      // The route answers a bad name with a bare 403 after the set has been
+      // created — the row is left pending and a guest has spent a slot.
+      const rename =
+          'Rename the file: only letters, digits, dot, dash and underscore '
+          'are allowed.';
+      expect(validateVcfName('dbSNP 155.vcf.gz'), rename);
+      expect(validateVcfName('panel (1).vcf.gz'), rename);
+      expect(validateVcfName('pänel.vcf.gz'), rename);
+      expect(validateVcfName('-panel.vcf.gz'), contains('start with'));
+      expect(validateVcfName('.panel.vcf.gz'), contains('start with'));
+      expect(validateVcfName('a..b.vcf.gz'), contains('two dots'));
+      expect(validateVcfName('.vcf.gz'), isNotNull);
+      expect(validateVcfName('${'a' * 101}.vcf.gz'), contains('100'));
+      expect(validateVcfName('${'a' * 100}.vcf.gz'), isNull);
+      expect(validateVcfName('dbSNP_155.v2-common.vcf.gz'), isNull);
+    });
   });
 
   group('validateTbiName', () {
@@ -132,6 +200,19 @@ void main() {
     test('rejects a non-index', () {
       expect(validateTbiName('panel.vcf.gz'), isNotNull);
       expect(validateTbiName('panel.tbi'), isNotNull);
+    });
+
+    test('⚠️ follows the same name rule as the VCF', () {
+      expect(validateTbiName('panel (1).vcf.gz.tbi'), contains('Rename'));
+      expect(validateTbiName('${'a' * 101}.vcf.gz.tbi'), isNotNull);
+      expect(validateTbiName('${'a' * 100}.vcf.gz.tbi'), isNull);
+    });
+  });
+
+  group('validateTbiMatchesVcf', () {
+    test('the index must be the VCF\'s name plus .tbi', () {
+      expect(validateTbiMatchesVcf('a.vcf.gz', 'a.vcf.gz.tbi'), isNull);
+      expect(validateTbiMatchesVcf('a.vcf.gz', 'b.vcf.gz.tbi'), isNotNull);
     });
   });
 }

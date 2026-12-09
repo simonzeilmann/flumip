@@ -1,9 +1,12 @@
 import 'dart:io';
 
 import 'package:flumip_server/service_locator.dart';
+import 'package:flumip_server/src/auth/project_access.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
+import 'package:flumip_server/src/services/authorization_service.dart';
 import 'package:flumip_server/src/services/project_service.dart';
 import 'package:flumip_server/src/services/settings_service.dart';
+import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
 
 import '../support/matchers.dart';
@@ -11,6 +14,44 @@ import '../support/matchers.dart';
 import '../integration/test_tools/serverpod_test_tools.dart';
 import '../support/seed.dart';
 import '../support/temp_dir.dart';
+
+/// An administrator whose permission check is where a run finishes: it stores
+/// what the finish path stores, behind the back of the setter that asked.
+///
+/// Both [principal] and [requireSnpAccess] run between a setter's read of the
+/// row and its write, which is exactly the window the race needs.
+class _FinishRunMidway extends AuthorizationService {
+  _FinishRunMidway(this.projectId);
+
+  final int projectId;
+
+  Future<void> _finish(Session session) => Project.db.updateWhere(
+    session,
+    columnValues: (t) => [t.active(false), t.pid(null)],
+    where: (t) => t.id.equals(projectId),
+  );
+
+  @override
+  Future<Principal> principal(Session session) async {
+    await _finish(session);
+    return const Principal(isAdmin: true);
+  }
+
+  @override
+  Future<void> requireSnpAccess(Session session, Snp snp) => _finish(session);
+}
+
+/// A project service whose cleanup call cannot be scheduled.
+class _CleanupCannotBeScheduled extends ProjectService {
+  @override
+  Future<void> scheduleNewProjectCleanup(
+    Session session,
+    Project project,
+    Settings settings,
+  ) async {
+    throw StateError('future calls are down');
+  }
+}
 
 void main() {
   withServerpod('Project Creation', (sessionBuilder, endpoints) {
@@ -245,6 +286,30 @@ void main() {
         expect(await ProjectOptions.db.count(session), options);
         expect(await Project.db.count(session), projects);
       }, tags: ['unit']);
+
+      test(
+        '⚠️ a cleanup call it cannot schedule takes the row back out',
+        () async {
+          // The row is inserted before the call is scheduled, and the options
+          // are removed when either fails. Left in, the row pointed at options
+          // that were gone.
+          final failing = _CleanupCannotBeScheduled();
+          final options = await ProjectOptions.db.count(session);
+          final projects = await Project.db.count(session);
+
+          await expectLater(
+            () => failing.createConfiguredProject(
+              session,
+              ProjectDraftDto(name: 'doomed', options: ProjectOptions()),
+            ),
+            throwsA(isA<StateError>()),
+          );
+
+          expect(await Project.db.count(session), projects);
+          expect(await ProjectOptions.db.count(session), options);
+        },
+        tags: ['unit'],
+      );
     });
 
     test('empty project name should throw an exception', () async {
@@ -504,6 +569,117 @@ void main() {
       );
     }, tags: ['unit']);
 
+    test('⚠️ a new genome drops the old build\'s SNP set and BED', () async {
+      // Left in place, the run would hand mipgen an hg38 VCF against hs1 — no
+      // error, just the wrong MIPs — from a BED cut from hg38's annotation.
+      final hg38 = await seedGenome(session, name: 'hg38');
+      final hs1 = await seedGenome(session, name: 'hs1');
+      final snp = await seedSnp(session, name: 'hg38 snps', genome: hg38.id);
+      final project = await seedProject(
+        session,
+        options: 1,
+        genome: hg38.id,
+        snp: snp.id,
+      );
+      await Project.db.updateRow(
+        session,
+        project..bedFileCreated = true,
+        columns: (t) => [t.bedFileCreated],
+      );
+
+      await projectService.setGenomeById(session, project.id!, hs1.id!);
+
+      final reloaded = await projectService.getProject(session, project.id!);
+      expect(reloaded.genome, hs1.id);
+      expect(reloaded.snp, isNull);
+      expect(reloaded.bedFileCreated, isFalse);
+    }, tags: ['unit']);
+
+    test('a new genome keeps an SNP set with no recorded build', () async {
+      // setSnpById accepts those on any genome, so dropping one here would
+      // only be a surprise.
+      final hg38 = await seedGenome(session, name: 'hg38');
+      final hs1 = await seedGenome(session, name: 'hs1');
+      final snp = await seedSnp(session, name: 'legacy');
+      final project = await seedProject(
+        session,
+        options: 1,
+        genome: hg38.id,
+        snp: snp.id,
+      );
+
+      await projectService.setGenomeById(session, project.id!, hs1.id!);
+
+      final reloaded = await projectService.getProject(session, project.id!);
+      expect(reloaded.snp, snp.id);
+    }, tags: ['unit']);
+
+    test('setting the genome a project already has changes nothing', () async {
+      final hg38 = await seedGenome(session, name: 'hg38');
+      final snp = await seedSnp(session, name: 'hg38 snps', genome: hg38.id);
+      final project = await seedProject(
+        session,
+        options: 1,
+        genome: hg38.id,
+        snp: snp.id,
+        active: true,
+      );
+      await Project.db.updateRow(
+        session,
+        project..bedFileCreated = true,
+        columns: (t) => [t.bedFileCreated],
+      );
+
+      await projectService.setGenomeById(session, project.id!, hg38.id!);
+
+      final reloaded = await projectService.getProject(session, project.id!);
+      expect(reloaded.snp, snp.id);
+      expect(reloaded.bedFileCreated, isTrue);
+    }, tags: ['unit']);
+
+    test('⚠️ the genome cannot change under a running or queued run', () async {
+      final hg38 = await seedGenome(session, name: 'hg38');
+      final hs1 = await seedGenome(session, name: 'hs1');
+      final running = await seedProject(
+        session,
+        options: 1,
+        genome: hg38.id,
+        active: true,
+      );
+      final queued = await seedProject(session, options: 1, genome: hg38.id);
+      await Project.db.updateRow(
+        session,
+        queued..queuedAt = DateTime.now().toUtc(),
+        columns: (t) => [t.queuedAt],
+      );
+
+      for (final project in [running, queued]) {
+        await expectLater(
+          () => projectService.setGenomeById(session, project.id!, hs1.id!),
+          throwsA(isA<ArgumentException>()),
+        );
+        final reloaded = await projectService.getProject(session, project.id!);
+        expect(reloaded.genome, hg38.id);
+      }
+    }, tags: ['unit']);
+
+    test('setSnpById asks for a genome first on a project with none', () async {
+      // It used to say "different genome build", which there is none of.
+      final hg38 = await seedGenome(session, name: 'hg38');
+      final project = await seedProject(session, options: 1);
+      final snp = await seedSnp(session, name: 'hg38 snps', genome: hg38.id);
+      await expectLater(
+        () => projectService.setSnpById(session, project.id!, snp.id!),
+        throwsA(
+          isA<ArgumentException>().having(
+            (e) => e.message,
+            'message',
+            'Choose a genome before choosing an SNP set.',
+          ),
+        ),
+      );
+    }, tags: ['unit']);
+
     test('setSnpById links the snp to the project', () async {
       final project = await seedProject(session, options: 1);
       final snp = await seedSnp(session, name: 'common');
@@ -701,6 +877,136 @@ void main() {
                 '$e'.contains('This gene is not on this project.'),
           ),
         ),
+      );
+    }, tags: ['unit']);
+
+    test('⚠️ removeGeneFromProject removes a gene typed in any case', () async {
+      // Adding upper-cases and trims; removing used to take the string as
+      // typed, so `brca1` removed nothing — and said it had.
+      final project = await seedProject(session, options: 1);
+      await projectService.addGenesToProject(session, project.id!, [
+        'BRCA1',
+        'TP53',
+      ]);
+
+      await projectService.removeGeneFromProject(
+        session,
+        project.id!,
+        '  brca1 ',
+      );
+
+      final reread = await projectService.getProject(session, project.id!);
+      expect(reread.genes, ['TP53']);
+    }, tags: ['unit']);
+
+    test('⚠️ removeGeneFromProject refuses a gene that is not there', () async {
+      final project = await seedProject(session, options: 1);
+      await projectService.addGeneToProject(session, project.id!, 'TP53');
+
+      await expectLater(
+        () =>
+            projectService.removeGeneFromProject(session, project.id!, 'MYH11'),
+        throwsA(
+          isA<FlumipFileNotFoundException>().having(
+            (e) => e.message,
+            'message',
+            'This gene is not on this project.',
+          ),
+        ),
+      );
+      final reread = await projectService.getProject(session, project.id!);
+      expect(reread.genes, ['TP53']);
+    }, tags: ['unit']);
+  });
+
+  withServerpod('Setters write only their own columns', (
+    sessionBuilder,
+    endpoints,
+  ) {
+    setup();
+    var session = sessionBuilder.build();
+    final projectService = sl<ProjectService>();
+
+    tearDown(() {
+      sl.registerSingleton<AuthorizationService>(AuthorizationService());
+    });
+
+    /// A run that finishes while a setter is between its read and its write:
+    /// the finish path stores `active = false`, and the setter must not put
+    /// back the `active = true, pid = 4242` it read.
+    Future<Project> finishedMidway() async {
+      final options = await seedOptions(session);
+      final project = await seedProject(
+        session,
+        options: options.id!,
+        active: true,
+        pid: 4242,
+      );
+      sl.registerSingleton<AuthorizationService>(_FinishRunMidway(project.id!));
+      return project;
+    }
+
+    Future<void> expectFinished(int id) async {
+      final reread = await Project.db.findById(session, id);
+      expect(reread!.active, isFalse, reason: 'the finished run came back');
+      expect(reread.pid, isNull);
+    }
+
+    test('⚠️ setDepartment does not undo a run finishing', () async {
+      final project = await finishedMidway();
+
+      await projectService.setDepartment(session, project.id!, 'cardiology');
+
+      expect(
+        (await Project.db.findById(session, project.id!))!.department,
+        'cardiology',
+      );
+      await expectFinished(project.id!);
+    }, tags: ['unit']);
+
+    test('⚠️ setSnpById does not undo a run finishing', () async {
+      final project = await finishedMidway();
+      final snp = await seedSnp(session, name: 'common');
+
+      await projectService.setSnpById(session, project.id!, snp.id!);
+
+      expect((await Project.db.findById(session, project.id!))!.snp, snp.id);
+      await expectFinished(project.id!);
+    }, tags: ['unit']);
+
+    test('ensureShareToken hands out the token it stored', () async {
+      final options = await seedOptions(session);
+      final project = await seedProject(session, options: options.id!);
+
+      final first = await projectService.ensureShareToken(session, project.id!);
+      final second = await projectService.ensureShareToken(
+        session,
+        project.id!,
+      );
+
+      expect(first, isNotEmpty);
+      expect(second, first);
+      expect(
+        (await Project.db.findById(session, project.id!))!.shareToken,
+        first,
+      );
+    }, tags: ['unit']);
+
+    test('ensureTrackToken fills in a missing token and keeps it', () async {
+      final options = await seedOptions(session);
+      final project = await seedProject(session, options: options.id!);
+
+      final first = await projectService.ensureTrackToken(session, project.id!);
+      final second = await projectService.ensureTrackToken(
+        session,
+        project.id!,
+      );
+
+      expect(first, isNotEmpty);
+      expect(second, first);
+      expect(
+        (await Project.db.findById(session, project.id!))!.trackToken,
+        first,
       );
     }, tags: ['unit']);
   });

@@ -102,6 +102,18 @@ unpack() {
   rm -f "$1"
 }
 
+# Downloads the URL $1 into the current directory under its own name, for a
+# file that is used as it comes and so has no unpack() to make it whole. The
+# same rule: wget -N wrote straight into the final name, and a run killed
+# partway left a truncated file the skip checks then trusted for good. A .part
+# left by such a run is simply downloaded again.
+fetch() {
+  local out="${1##*/}"
+  # && rather than two lines: errexit is off inside a function called from an
+  # `if` or `||`, and mv must never promote a download that failed.
+  wget -O "$out.part" "$1" && mv "$out.part" "$out"
+}
+
 for GENOME in "${GENOMES[@]}"; do
   echo -e "\n${GREEN}Setting up genome directories for $GENOME...${NC}\n"
   BASE_DIR="$ROOT/data/genomes/human/$GENOME"
@@ -128,8 +140,10 @@ for GENOME in "${GENOMES[@]}"; do
     if [ ! -f "$SNP1_FILE" ] || [ ! -f "$SNP2_FILE" ]; then
       echo -e "\n${GREEN}Downloading SNP files for hg38...${NC}\n"
       cd "$SNP_DIR"
-      wget -N https://ftp.ncbi.nih.gov/snp/organisms/human_9606/VCF/00-common_all.vcf.gz
-      wget -N https://ftp.ncbi.nih.gov/snp/organisms/human_9606/VCF/00-common_all.vcf.gz.tbi
+      # Each on its own, so a rerun after the index failed does not fetch the
+      # whole VCF again.
+      [ -f "$SNP1_FILE" ] || fetch https://ftp.ncbi.nih.gov/snp/organisms/human_9606/VCF/00-common_all.vcf.gz
+      [ -f "$SNP2_FILE" ] || fetch https://ftp.ncbi.nih.gov/snp/organisms/human_9606/VCF/00-common_all.vcf.gz.tbi
     fi
 
     # Download hg38 genome sequence if not present.
@@ -145,7 +159,7 @@ for GENOME in "${GENOMES[@]}"; do
     if [ ! -f "$REFGENE_FILE" ]; then
       echo -e "\n${GREEN}Downloading refGene for hg18...${NC}\n"
       cd "$BASE_DIR"
-      wget -N https://data.broadinstitute.org/igvdata/annotations/hg18/refGene.txt
+      fetch https://data.broadinstitute.org/igvdata/annotations/hg18/refGene.txt
     fi
 
     # Download hg18 genome sequence if not present.
@@ -228,8 +242,8 @@ for GENOME in "${GENOMES[@]}"; do
     if [ ! -f "$SNP1_FILE" ] || [ ! -f "$SNP2_FILE" ]; then
       echo -e "\n${GREEN}Downloading SNP files for hs1...${NC}\n"
       cd "$SNP_DIR"
-      wget -N https://hgdownload.soe.ucsc.edu/gbdb/hs1/dbSNP155/chm13v2.0_dbSNPv155.vcf.gz
-      wget -N https://hgdownload.soe.ucsc.edu/gbdb/hs1/dbSNP155/chm13v2.0_dbSNPv155.vcf.gz.tbi
+      [ -f "$SNP1_FILE" ] || fetch https://hgdownload.soe.ucsc.edu/gbdb/hs1/dbSNP155/chm13v2.0_dbSNPv155.vcf.gz
+      [ -f "$SNP2_FILE" ] || fetch https://hgdownload.soe.ucsc.edu/gbdb/hs1/dbSNP155/chm13v2.0_dbSNPv155.vcf.gz.tbi
     fi
   fi
 done

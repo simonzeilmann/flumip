@@ -48,6 +48,10 @@ class UnifiedSearchController extends ChangeNotifier {
 
   String _query = '';
   List<SearchHitDto>? _hits;
+
+  /// The query [_hits] answers, which is not always the one in the field: the
+  /// previous answer stays up while the next is debounced or in flight.
+  String? _hitsKey;
   String? _errorMessage;
   String? _inFlight;
   bool _disposed = false;
@@ -87,8 +91,15 @@ class UnifiedSearchController extends ChangeNotifier {
   List<SearchHitDto> get snpSets => _ofKind(SearchHitKind.snpSet);
 
   /// The hit `Enter` opens, or null when there is nothing to open.
-  SearchHitDto? get firstHit =>
-      (_hits == null || _hits!.isEmpty) ? null : _hits!.first;
+  ///
+  /// ⚠️ Null while the hits on screen belong to an earlier query. They are kept
+  /// up on purpose during the debounce, but `Enter` on "brca2" must not open
+  /// the first hit for "brc" — nothing is opened until the answer is current.
+  SearchHitDto? get firstHit {
+    final hits = _hits;
+    if (hits == null || hits.isEmpty || _hitsKey != _query.trim()) return null;
+    return hits.first;
+  }
 
   List<SearchHitDto> _ofKind(SearchHitKind kind) =>
       _hits?.where((h) => h.kind == kind).toList() ?? const [];
@@ -101,6 +112,7 @@ class UnifiedSearchController extends ChangeNotifier {
     if (key.length < minQueryLength) {
       _debouncer.cancel();
       _hits = null;
+      _hitsKey = null;
       _errorMessage = null;
       // An answer for the query that has just been deleted is no longer wanted,
       // so nothing should still look busy on its behalf.
@@ -115,7 +127,11 @@ class UnifiedSearchController extends ChangeNotifier {
       // what makes deleting a character and retyping it free.
       _debouncer.cancel();
       _hits = cached;
+      _hitsKey = key;
       _errorMessage = null;
+      // ⚠️ Whatever is in flight is for a query that has just been left, and
+      // will be discarded when it lands — so it must not keep the bar up.
+      _inFlight = null;
       _notify();
       return;
     }
@@ -135,6 +151,7 @@ class UnifiedSearchController extends ChangeNotifier {
       if (_cache.length >= _cacheLimit) _cache.clear();
       _cache[key] = hits;
       _hits = hits;
+      _hitsKey = key;
       _errorMessage = null;
     } catch (e) {
       if (_query.trim() != key) return;
@@ -143,8 +160,11 @@ class UnifiedSearchController extends ChangeNotifier {
       // Only the newest request owns the flag: a superseded one finishing must
       // not clear a flag that a newer one has already set.
       if (_inFlight == key) _inFlight = null;
+      // ⚠️ In the finally, so a discarded answer still repaints: the early
+      // returns above skipped this, and a flag cleared without a notify left
+      // the progress bar up.
+      _notify();
     }
-    _notify();
   }
 
   /// Empties the field. The clear button, and `Escape` where it does not dismiss.
@@ -152,6 +172,7 @@ class UnifiedSearchController extends ChangeNotifier {
     _debouncer.cancel();
     _query = '';
     _hits = null;
+    _hitsKey = null;
     _errorMessage = null;
     _inFlight = null;
     _notify();

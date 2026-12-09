@@ -48,6 +48,8 @@ class ProjectTile extends StatefulWidget {
     this.onDepartmentChanged,
     this.onProjectChanged,
     this.initiallyExpanded = false,
+    this.revealSerial = 0,
+    this.onToggled,
     this.controller,
     this.serverConfig,
     this.isAdmin,
@@ -103,6 +105,15 @@ class ProjectTile extends StatefulWidget {
   /// may already be on screen with a `State` of its own.
   final bool initiallyExpanded;
 
+  /// Changes each time the list is asked to reveal a project. A tile that
+  /// [initiallyExpanded] and sees this change opens, even if the flag itself
+  /// did not change — the same project revealed twice, closed in between.
+  final int revealSerial;
+
+  /// Called when the user opens or closes the tile, so the list can honour
+  /// that when it builds the row again.
+  final ValueChanged<bool>? onToggled;
+
   /// The controller to use, or null to build one from the app-wide client.
   ///
   /// ⚠️ Owned by this widget when it builds its own: it holds a poll for one
@@ -155,9 +166,9 @@ class _ProjectTileState extends State<ProjectTile> {
     // the constructor — without this the tab would scroll the revealed project to
     // the top and leave it shut. The flag now means "should be open", not only
     // "starts open".
-    if (!old.initiallyExpanded &&
-        widget.initiallyExpanded &&
-        !_controller.expanded) {
+    final asked =
+        !old.initiallyExpanded || old.revealSerial != widget.revealSerial;
+    if (widget.initiallyExpanded && asked && !_controller.expanded) {
       // Loads what the open tile shows, so nothing extra is needed here.
       _controller.toggleExpanded();
     }
@@ -181,6 +192,12 @@ class _ProjectTileState extends State<ProjectTile> {
       widget.onProjectChanged?.call(project);
     }
     if (mounted) setState(() {});
+  }
+
+  Future<void> _toggle() async {
+    final opening = !_controller.expanded;
+    widget.onToggled?.call(opening);
+    await _controller.toggleExpanded();
   }
 
   void _say(String message) {
@@ -250,11 +267,51 @@ class _ProjectTileState extends State<ProjectTile> {
         ? await _controller.resetShareLink(siteUrl)
         : await _controller.shareLink(siteUrl);
     if (link == null || !mounted) return;
-    await Clipboard.setData(ClipboardData(text: link));
+    try {
+      await Clipboard.setData(ClipboardData(text: link));
+    } catch (_) {
+      // ⚠️ The write comes a round trip after the click, and a browser may no
+      // longer count it as the user's (Safari; Firefox when the answer is
+      // slow) and refuse it. For "Reset link" the old link is already
+      // withdrawn, so failing quietly would leave the user with no link at
+      // all: hand it over to be copied by hand instead.
+      if (mounted) _showLink(link, reset: reset);
+      return;
+    }
     _say(
       reset
           ? 'The old link no longer works. The new one is on your clipboard.'
           : 'Link copied. Anyone who opens it can see and change this project.',
+    );
+  }
+
+  /// Shows [link] for copying by hand, when the clipboard refused it.
+  void _showLink(String link, {required bool reset}) {
+    showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(reset ? 'New share link' : 'Share link'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          spacing: 12,
+          children: [
+            Text(
+              '${reset ? 'The old link no longer works. ' : ''}'
+              'The browser did not let FLUMIP use the clipboard; copy the '
+              'link from here. Anyone who opens it can see and change this '
+              'project.',
+            ),
+            SelectableText(link),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
     );
   }
 
@@ -386,7 +443,7 @@ class _ProjectTileState extends State<ProjectTile> {
         _controller.expanded ? Icons.arrow_drop_up : Icons.arrow_drop_down,
       ),
       tooltip: _controller.expanded ? 'Close project' : 'Open project',
-      onPressed: _controller.toggleExpanded,
+      onPressed: _toggle,
     );
     // ⚠️ SelectableText, not Text. A project name is something people copy
     // into a lab notebook or an email, and in a Flutter web build ordinary
@@ -479,6 +536,8 @@ class _ProjectTileState extends State<ProjectTile> {
     project: _controller.project,
     genome: _controller.genome,
     snp: _controller.snp,
+    snpUnavailable: _controller.snpUnavailable,
+    snpChoiceRevision: _controller.snpChoiceRevision,
     snpsForGenome: _controller.snpChoices,
     errorMessage: _controller.errorMessage,
     onDismissError: _controller.dismissError,
@@ -499,6 +558,8 @@ class _ProjectTileState extends State<ProjectTile> {
       onEmailNotificationChanged: _controller.setEmailNotification,
       onCreateBedFile: _controller.createBedFile,
       onGenerateMips: _controller.generateMips,
+      creatingBedFile: _controller.creatingBedFile,
+      generating: _controller.generating,
       onShowMipsResult: () => showMipsResultDialog(context, project.id!),
       onShowSnpMipsResult: () => showSnpMipsResultDialog(context, project.id!),
       onShowUcscTrack: () => openUcscTrack(

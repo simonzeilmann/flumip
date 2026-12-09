@@ -29,9 +29,11 @@ class SnpTile extends StatelessWidget {
     required this.snp,
     required this.isMine,
     required this.isAdmin,
+    this.mayAdminister = false,
     required this.onAction,
     this.upload,
     this.onCancelUpload,
+    this.onDismissUpload,
   });
 
   final Snp snp;
@@ -44,13 +46,31 @@ class SnpTile extends StatelessWidget {
   final UploadJob? upload;
   final VoidCallback? onCancelUpload;
 
+  /// Forgets a failed or cancelled [upload], so the row's own state shows again.
+  ///
+  /// ⚠️ Without it the message stayed until a page reload, and while it showed
+  /// it hid what the row itself had to say — the server's reason and Retry, and
+  /// the "no files arrived" item in the menu.
+  final VoidCallback? onDismissUpload;
+
   /// Whether this caller added it. Not computable from the session — it carries
   /// no user id — so it is derived from `listMySnps` by the section above.
   final bool isMine;
   final bool isAdmin;
+
+  /// Whether this caller may try an administrative delete: an administrator, or
+  /// anybody on an install without sign-in, where the settings password is the
+  /// administrative credential.
+  ///
+  /// ⚠️ Separate from [isAdmin], which nobody is on such an install. Gating the
+  /// item on [isAdmin] alone left a broken global set there with no way to be
+  /// removed from the app — the same reason `GenomeTab` uses `mayAdminister`.
+  final bool mayAdminister;
   final void Function(SnpAction) onAction;
 
   bool get _mayEdit => snp.custom && (isMine || isAdmin);
+
+  bool get _offerAdminDelete => isAdmin || mayAdminister;
 
   @override
   Widget build(BuildContext context) {
@@ -65,7 +85,7 @@ class SnpTile extends StatelessWidget {
           Row(
             children: [
               Expanded(child: Text(snp.name, style: context.text.titleSmall)),
-              if (_mayEdit || isAdmin) _menu(context),
+              if (_mayEdit || _offerAdminDelete) _menu(context),
             ],
           ),
           const SizedBox(height: 6),
@@ -183,15 +203,20 @@ class SnpTile extends StatelessWidget {
             children: [
               Expanded(
                 child: Text(
-                  'Uploading ${job.fileLabel} — '
-                  '${formatBytes(job.sent)} of ${formatBytes(job.total)}',
+                  job.finishing
+                      ? 'Uploaded — the server is checking the files'
+                      : 'Uploading ${job.fileLabel} — '
+                            '${formatBytes(job.sent)} of '
+                            '${formatBytes(job.total)}',
                   style: TextStyle(
                     color: context.colours.onSurfaceVariant,
                     fontSize: 12,
                   ),
                 ),
               ),
-              if (onCancelUpload != null)
+              // Not once every byte has gone: there is no transfer left to
+              // abort, and the button did nothing.
+              if (onCancelUpload != null && !job.finishing)
                 TextButton(
                   onPressed: onCancelUpload,
                   style: TextButton.styleFrom(
@@ -203,9 +228,22 @@ class SnpTile extends StatelessWidget {
             ],
           ),
         ] else
-          SelectableText(
-            job.error!,
-            style: TextStyle(color: context.colours.error, fontSize: 12),
+          Row(
+            children: [
+              Expanded(
+                child: SelectableText(
+                  job.error!,
+                  style: TextStyle(color: context.colours.error, fontSize: 12),
+                ),
+              ),
+              if (onDismissUpload != null)
+                IconButton(
+                  onPressed: onDismissUpload,
+                  icon: const Icon(Icons.close, size: 16),
+                  tooltip: 'Dismiss',
+                  visualDensity: VisualDensity.compact,
+                ),
+            ],
           ),
       ],
     ),
@@ -292,8 +330,8 @@ class SnpTile extends StatelessWidget {
           ),
         // Visually separated, because it is a different kind of act: it can
         // reach the server's reference data, and it cannot be undone.
-        if (isAdmin && _mayEdit) const PopupMenuDivider(),
-        if (isAdmin)
+        if (_offerAdminDelete && _mayEdit) const PopupMenuDivider(),
+        if (_offerAdminDelete)
           PopupMenuItem(
             value: SnpAction.adminDelete,
             child: Text('Delete as administrator…', style: destructive),

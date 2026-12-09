@@ -37,6 +37,8 @@ class ProjectRunPanel extends StatelessWidget {
     required this.onShowDesignLog,
     required this.onShowDownloads,
     required this.onDownloadRunLog,
+    this.creatingBedFile = false,
+    this.generating = false,
   });
 
   final Project project;
@@ -63,6 +65,13 @@ class ProjectRunPanel extends StatelessWidget {
   /// Saves mipgen's own output — the file a failure message tells people to
   /// send to their administrator.
   final VoidCallback onDownloadRunLog;
+
+  /// Whether "Create BED file" / "Generate MIPs" is waiting for the server.
+  ///
+  /// ⚠️ The button is disabled meanwhile: a double click sent the request
+  /// twice. The controller ignores a second call too; this is what shows it.
+  final bool creatingBedFile;
+  final bool generating;
 
   /// How long the current run has been going.
   ///
@@ -92,7 +101,12 @@ class ProjectRunPanel extends StatelessWidget {
       children: [
         // First, so the reason reads before the button that retries.
         if (state == ProjectState.failed) _failureSection(),
-        if (idle) _BedFileStep(project: project, onCreate: onCreateBedFile),
+        if (idle)
+          _BedFileStep(
+            project: project,
+            onCreate: onCreateBedFile,
+            busy: creatingBedFile,
+          ),
         if (project.bedFileCreated && idle) _startSection(context),
         if (state == ProjectState.queued)
           const InfoBanner(
@@ -167,8 +181,10 @@ class ProjectRunPanel extends StatelessWidget {
           ),
         const SizedBox(height: 12),
         FilledButton.icon(
-          onPressed: onGenerateMips,
-          icon: const Icon(Icons.play_arrow),
+          onPressed: generating ? null : onGenerateMips,
+          icon: generating
+              ? const _ButtonSpinner()
+              : const Icon(Icons.play_arrow),
           label: const Text('Generate MIPs'),
         ),
       ],
@@ -254,10 +270,15 @@ class ProjectRunPanel extends StatelessWidget {
 
 /// Step one: the target regions mipgen designs against.
 class _BedFileStep extends StatelessWidget {
-  const _BedFileStep({required this.project, required this.onCreate});
+  const _BedFileStep({
+    required this.project,
+    required this.onCreate,
+    required this.busy,
+  });
 
   final Project project;
   final VoidCallback onCreate;
+  final bool busy;
 
   @override
   Widget build(BuildContext context) {
@@ -276,12 +297,24 @@ class _BedFileStep extends StatelessWidget {
       message: ready
           ? 'Builds the target regions mipgen will design against.'
           : 'Choose a genome and add at least one gene first.',
-      child: FilledButton.tonal(
-        onPressed: ready ? onCreate : null,
-        child: const Text('Create BED file'),
+      child: FilledButton.tonalIcon(
+        onPressed: ready && !busy ? onCreate : null,
+        icon: busy ? const _ButtonSpinner() : null,
+        label: const Text('Create BED file'),
       ),
     );
   }
+}
+
+/// A button's icon while its request is out.
+class _ButtonSpinner extends StatelessWidget {
+  const _ButtonSpinner();
+
+  @override
+  Widget build(BuildContext context) => const SizedBox.square(
+    dimension: 16,
+    child: CircularProgressIndicator(strokeWidth: 2),
+  );
 }
 
 class _ResultFact extends StatelessWidget {

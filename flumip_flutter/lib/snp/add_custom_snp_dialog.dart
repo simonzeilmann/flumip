@@ -137,6 +137,9 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
 
   void _noteTbiEdited() {
     if (_tbiFocus.hasFocus) _tbiTouched = true;
+    // ⚠️ Rebuilds as well: the field has no `onChanged`, so an address typed
+    // here was not checked — nor Add disabled — until something else repainted.
+    setState(() {});
   }
 
   /// Fills in the index address from the VCF one, by convention.
@@ -153,14 +156,20 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
       _nameController.text.trim().isEmpty ? 'Give it a name.' : null;
 
   String? get _vcfUrlError => validateVcfUrl(_vcfUrlController.text);
+  // Not compared with the VCF's name, unlike an upload: the server stores a
+  // downloaded index as `<vcf name>.tbi` whatever its address called it.
   String? get _tbiUrlError => validateTbiUrl(_tbiUrlController.text);
 
   String? get _vcfFileError => _vcfFile == null
       ? null
       : validateVcfName(_vcfFile!.name) ?? _sizeError(_vcfFile!);
+  // ⚠️ Checked against the VCF picked beside it: `a.vcf.gz` with
+  // `b.vcf.gz.tbi` uploads fine and then never finds its index.
   String? get _tbiFileError => _tbiFile == null
       ? null
-      : validateTbiName(_tbiFile!.name) ?? _sizeError(_tbiFile!);
+      : validateTbiName(_tbiFile!.name) ??
+            validateTbiMatchesVcf(_vcfFile?.name ?? '', _tbiFile!.name) ??
+            _sizeError(_tbiFile!);
 
   /// Refused here rather than after the bytes have gone: the server would
   /// stop reading at the limit anyway, and say less about why.

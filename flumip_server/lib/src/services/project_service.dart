@@ -346,21 +346,41 @@ class ProjectService {
     );
     var project = await Project.db.insertRow(session, projectRow);
 
-    // Only for a project that has a date. Every other one is kept, and stays
-    // kept if public mode is switched on later, so a call would only fire to
-    // find nothing to do. `setOwner` and `setKeptIndefinitely` schedule one
-    // when a project gains a date.
-    if (project.expires != null) {
-      await session.serverpod.futureCalls
-          .callWithDelay(
-            projectRetention(settings),
-            identifier: project.folderName,
-          )
-          .projectCleanup
-          .run(project);
+    // ⚠️ The row goes again if the cleanup call cannot be scheduled. Left in,
+    // it would be a project nobody's cleanup ever deletes — and
+    // `createConfiguredProject` removes the options when this throws, so the
+    // row would also point at options that are gone.
+    try {
+      await scheduleNewProjectCleanup(session, project, settings);
+    } catch (_) {
+      await Project.db.deleteRow(session, project);
+      rethrow;
     }
     session.log("Project created with ID: ${project.id}", level: LogLevel.info);
     return project;
+  }
+
+  /// Schedules the cleanup call of a project that has just been created.
+  ///
+  /// Only for a project that has a date. Every other one is kept, and stays
+  /// kept if public mode is switched on later, so a call would only fire to
+  /// find nothing to do. `setOwner` and `setKeptIndefinitely` schedule one
+  /// when a project gains a date.
+  ///
+  /// Its own method so that a test can make it fail.
+  Future<void> scheduleNewProjectCleanup(
+    Session session,
+    Project project,
+    Settings settings,
+  ) async {
+    if (project.expires == null) return;
+    await session.serverpod.futureCalls
+        .callWithDelay(
+          projectRetention(settings),
+          identifier: project.folderName,
+        )
+        .projectCleanup
+        .run(project);
   }
 
   /// Refuses a genome that does not exist.
@@ -397,6 +417,18 @@ class ProjectService {
       );
     }
     await authz.requireSnpAccess(session, snp);
+
+    // Not "a different genome build": with no genome there is nothing for it
+    // to differ from, and that message sent people looking for a mismatch.
+    if (snp.genome != null && genomeId == null) {
+      session.log(
+        "Refused SNP $snpId: the project has no genome yet",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message: 'Choose a genome before choosing an SNP set.',
+      );
+    }
 
     if (snp.genome != null && snp.genome != genomeId) {
       session.log(
@@ -592,7 +624,7 @@ class ProjectService {
 
     project.genes ??= [];
     project.genes!.add(normalised);
-    await Project.db.updateRow(session, project);
+    await Project.db.updateRow(session, project, columns: (t) => [t.genes]);
     session.log("Gene added to project with ID: $id", level: LogLevel.info);
   }
 
@@ -629,8 +661,16 @@ class ProjectService {
           message: 'This gene is not on this project.',
         );
       }
-      project.genes!.remove(gene);
-      await Project.db.updateRow(session, project);
+      // Normalised the way [addGeneToProject] stores it, so `brca1` removes the
+      // `BRCA1` that adding `brca1` put there. A gene that is not on the list
+      // is refused rather than reported as removed.
+      if (!project.genes!.remove(gene.trim().toUpperCase())) {
+        session.log("Gene is not on project $id", level: LogLevel.error);
+        throw FlumipFileNotFoundException(
+          message: 'This gene is not on this project.',
+        );
+      }
+      await Project.db.updateRow(session, project, columns: (t) => [t.genes]);
       session.log(
         "Gene removed from project with ID: $id",
         level: LogLevel.info,
@@ -667,7 +707,7 @@ class ProjectService {
       // then never catch.
       final normalised = _normaliseGenes(session, genes);
       project.genes = normalised;
-      await Project.db.updateRow(session, project);
+      await Project.db.updateRow(session, project, columns: (t) => [t.genes]);
       session.log(
         "Multiple genes added to project with ID: $id",
         level: LogLevel.info,
@@ -714,7 +754,11 @@ class ProjectService {
     if (!target.isAfter(deadline)) return project;
 
     project.expires = target;
-    final updated = await Project.db.updateRow(session, project);
+    final updated = await Project.db.updateRow(
+      session,
+      project,
+      columns: (t) => [t.expires],
+    );
     session.log(
       "Project $id will now be deleted on ${target.toIso8601String()}",
       level: LogLevel.info,
@@ -748,7 +792,11 @@ class ProjectService {
         DateTime.now().toUtc().add(projectRetention(settings)),
       );
     }
-    final updated = await Project.db.updateRow(session, project);
+    final updated = await Project.db.updateRow(
+      session,
+      project,
+      columns: (t) => [t.keptIndefinitely, t.expires],
+    );
 
     if (kept) {
       final folderName = project.folderName;
@@ -780,7 +828,29 @@ class ProjectService {
     final project = await getProject(session, id);
     final existing = project.shareToken;
     if (existing != null && existing.isNotEmpty) return existing;
-    return _mintShareToken(session, project);
+
+    // ⚠️ Written only where there is still no token, then read back. Two first
+    // requests arriving together used to mint one each, and whoever wrote
+    // first had handed out a link the second write had already broken.
+    final token = AuthTokens.newToken();
+    await Project.db.updateWhere(
+      session,
+      columnValues: (t) => [t.shareToken(token)],
+      where: (t) =>
+          t.id.equals(id) &
+          (t.shareToken.equals(null) | t.shareToken.equals('')),
+    );
+    final stored = (await getProject(session, id)).shareToken;
+    if (stored == null || stored.isEmpty) {
+      throw StateError('No share token was stored for project $id.');
+    }
+    if (stored == token) {
+      session.log(
+        "Minted a share link for project ID: $id",
+        level: LogLevel.info,
+      );
+    }
+    return stored;
   }
 
   /// Withdraws the project's share link: mints a new token, so the old link
@@ -803,7 +873,11 @@ class ProjectService {
   Future<String> _mintShareToken(Session session, Project project) async {
     final token = AuthTokens.newToken();
     project.shareToken = token;
-    await Project.db.updateRow(session, project);
+    await Project.db.updateRow(
+      session,
+      project,
+      columns: (t) => [t.shareToken],
+    );
     session.log(
       "Minted a share link for project ID: ${project.id}",
       level: LogLevel.info,
@@ -911,14 +985,28 @@ class ProjectService {
     final existing = project.trackToken;
     if (existing != null && existing.isNotEmpty) return existing;
 
+    // Only where there is still no token, then read back — the same reason as
+    // in [ensureShareToken]: of two first requests, the later write would break
+    // the URL the earlier one had already handed to UCSC.
     final token = Uuid().v7();
-    project.trackToken = token;
-    await Project.db.updateRow(session, project);
-    session.log(
-      "Minted a UCSC track token for project ID: $id",
-      level: LogLevel.info,
+    await Project.db.updateWhere(
+      session,
+      columnValues: (t) => [t.trackToken(token)],
+      where: (t) =>
+          t.id.equals(id) &
+          (t.trackToken.equals(null) | t.trackToken.equals('')),
     );
-    return token;
+    final stored = (await getProject(session, id)).trackToken;
+    if (stored == null || stored.isEmpty) {
+      throw StateError('No track token was stored for project $id.');
+    }
+    if (stored == token) {
+      session.log(
+        "Minted a UCSC track token for project ID: $id",
+        level: LogLevel.info,
+      );
+    }
+    return stored;
   }
 
   /// Retrieves all projects, **without any access filtering**.
@@ -939,6 +1027,12 @@ class ProjectService {
 
   /// Updates an existing project.
   ///
+  /// ⚠️ Writes **every** column of [project] back. The setters in this class
+  /// each name only the columns they change instead: they read the row, and a
+  /// whole-row write from that read would put back `active` and `pid` as they
+  /// were then — a setter racing the end of a run could leave the project
+  /// "running" for good, holding a run slot.
+  ///
   /// \param session The current session.
   /// \param project The [Project] object to update.
   Future<void> updateProject(Session session, Project project) async {
@@ -955,7 +1049,23 @@ class ProjectService {
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param geneId The ID of the genome to set.
+  ///
+  /// ⚠️ A different genome takes what was built from the old one with it:
+  ///
+  /// - **The SNP set**, if it belongs to another build. VCF coordinates are
+  ///   build-specific (see [_requireUsableSnp]), and the run passes the SNP set
+  ///   to mipgen without checking again, so keeping it would quietly design the
+  ///   wrong MIPs. An SNP set with no recorded build stays, as [setSnpById]
+  ///   would accept it.
+  /// - **The BED file**, which was cut from the old genome's annotation:
+  ///   [Project.bedFileCreated] goes back to false, so it has to be made again.
+  ///
+  /// And it is refused while the project is running or queued, because that
+  /// run is already using the old genome. Setting the genome it already has
+  /// changes nothing and is never refused.
+  ///
   /// \throws [FileNotFoundException] if the project or genome is not found.
+  /// \throws [ArgumentException] if the project is running or queued.
   Future<void> setGenomeById(Session session, int id, int geneId) async {
     var project = await Project.db.findById(session, id);
     if (project == null) {
@@ -965,8 +1075,40 @@ class ProjectService {
       );
     }
     await _requireGenome(session, geneId);
-    project.genome = geneId;
-    await Project.db.updateRow(session, project);
+    if (project.genome == geneId) return;
+
+    const busy = 'Wait for the run to finish before changing the genome.';
+    if (project.active || project.queuedAt != null) {
+      session.log(
+        "Refused to change the genome of project $id: a run is in flight",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(message: busy);
+    }
+
+    final snpId = project.snp;
+    var snp = project.snp;
+    if (snpId != null) {
+      final current = await Snp.db.findById(session, snpId);
+      if (current?.genome != null && current!.genome != geneId) snp = null;
+    }
+
+    // Conditional on the project still being idle, so a run started between
+    // the check above and this write keeps the genome it started with.
+    final updated = await Project.db.updateWhere(
+      session,
+      columnValues: (t) => [
+        t.genome(geneId),
+        t.snp(snp),
+        t.bedFileCreated(false),
+      ],
+      where: (t) =>
+          t.id.equals(id) & t.active.equals(false) & t.queuedAt.equals(null),
+    );
+    if (updated.isEmpty) {
+      await getProject(session, id);
+      throw ArgumentException(message: busy);
+    }
   }
 
   /// Sets the SNP for a project, or clears it when [snpId] is null.
@@ -991,14 +1133,14 @@ class ProjectService {
 
     if (snpId == null) {
       project.snp = null;
-      await Project.db.updateRow(session, project);
+      await Project.db.updateRow(session, project, columns: (t) => [t.snp]);
       return;
     }
 
     await _requireUsableSnp(session, snpId, project.genome);
 
     project.snp = snpId;
-    await Project.db.updateRow(session, project);
+    await Project.db.updateRow(session, project, columns: (t) => [t.snp]);
   }
 
   /// Hands a project to a different owner, or to nobody.
@@ -1051,7 +1193,11 @@ class ProjectService {
         );
       }
     }
-    final updated = await Project.db.updateRow(session, project);
+    final updated = await Project.db.updateRow(
+      session,
+      project,
+      columns: (t) => [t.owner, t.expires],
+    );
     // A signed-in user's project stopped rescheduling its cleanup call the
     // last time one fired, so there may be none left to find the new date.
     if (restarted != null && !updated.keptIndefinitely) {
@@ -1119,7 +1265,11 @@ class ProjectService {
     }
 
     project.department = (wanted == null || wanted.isEmpty) ? null : wanted;
-    await Project.db.updateRow(session, project);
+    await Project.db.updateRow(
+      session,
+      project,
+      columns: (t) => [t.department],
+    );
   }
 
   /// The departments the caller may put a project into, sorted.
@@ -1177,6 +1327,10 @@ class ProjectService {
       );
     }
     project.emailNotification = enabled;
-    await Project.db.updateRow(session, project);
+    await Project.db.updateRow(
+      session,
+      project,
+      columns: (t) => [t.emailNotification],
+    );
   }
 }

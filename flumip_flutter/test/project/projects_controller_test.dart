@@ -317,6 +317,21 @@ void main() {
     expect(h.controller.projects, hasLength(1));
   });
 
+  test(
+    'a new project opens even if the last revealed one was closed',
+    () async {
+      final h = Harness();
+      await h.controller.load();
+      h.controller.reveal(1);
+      h.controller.tileToggled(1, open: false);
+      h.projects = [projectFixture(id: 9)];
+
+      await h.controller.projectCreated(projectFixture(id: 9));
+
+      expect(h.controller.shouldOpen(9), isTrue);
+    },
+  );
+
   group('revealing a project from a search result', () {
     /// Three projects, oldest id first so the newest-first sort has work to do.
     Future<Harness> loaded() async {
@@ -377,6 +392,58 @@ void main() {
         expect(h.controller.projects!.map((p) => p.id), [3, 2, 1]);
       },
     );
+
+    test('⚠️ revealing the same project again asks for it again', () async {
+      // `openProjectId` already was that id after the first reveal, so a
+      // second hit on a project the user had closed changed nothing and the
+      // tile stayed shut. The serial is what a tile on screen watches.
+      final h = await loaded();
+      h.controller.reveal(1);
+      final first = h.controller.revealSerial;
+
+      h.controller.reveal(1);
+
+      expect(h.controller.revealSerial, isNot(first));
+    });
+
+    test('⚠️ a revealed tile the user closed is built shut', () async {
+      // The flag stayed set, so a closed tile scrolled off screen and back
+      // opened itself again.
+      final h = await loaded();
+      h.controller.reveal(1);
+      expect(h.controller.shouldOpen(1), isTrue);
+
+      h.controller.tileToggled(1, open: false);
+      expect(h.controller.shouldOpen(1), isFalse);
+      expect(
+        h.controller.projects!.first.id,
+        1,
+        reason: 'still first: it does not jump away from under the user',
+      );
+
+      h.controller.tileToggled(1, open: true);
+      expect(h.controller.shouldOpen(1), isTrue);
+    });
+
+    test('revealing it again after closing opens it again', () async {
+      final h = await loaded();
+      h.controller.reveal(1);
+      h.controller.tileToggled(1, open: false);
+
+      h.controller.reveal(1);
+
+      expect(h.controller.shouldOpen(1), isTrue);
+    });
+
+    test('another tile being closed changes nothing', () async {
+      final h = await loaded();
+      h.controller.reveal(1);
+
+      h.controller.tileToggled(2, open: false);
+
+      expect(h.controller.shouldOpen(1), isTrue);
+      expect(h.controller.shouldOpen(2), isFalse);
+    });
   });
 
   group('⚠️ the overview keeps up with a running design', () {

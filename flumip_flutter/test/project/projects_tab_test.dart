@@ -1,9 +1,13 @@
+import 'dart:async';
+
 import 'package:flumip_flutter/project/project_tile.dart';
+import 'package:flumip_flutter/services.dart' show messengerKey;
 import 'package:flumip_flutter/project/projects_tab.dart';
 import 'package:flumip_flutter/ui/theme.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'new_project_controller_test.dart' as new_project;
 import 'projects_controller_test.dart' show Harness, projectFixture;
 
 /// ⚠️ **The first test in this app to pump a whole tab.**
@@ -162,5 +166,57 @@ void main() {
     await tester.pumpAndSettle();
 
     await expectLater(h.controller.refresh(), completes);
+  });
+
+  testWidgets('⚠️ "Save and start" still reports after the tab was left', (
+    tester,
+  ) async {
+    // `TabBarView` disposes the page while the save is out. Closing the form
+    // then threw, and the message never appeared — including the only place
+    // the user learns the project was saved but could not be started.
+    final h = Harness(projects: [projectFixture(id: 1)]);
+    final form = new_project.Harness()
+      ..fillForStart()
+      ..saveGate = Completer<void>()
+      ..generateThrows = Exception('no free slot');
+    addTearDown(form.controller.dispose);
+    final onTab = ValueNotifier(true);
+    tester.view.physicalSize = const Size(1400, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildAppTheme(),
+        scaffoldMessengerKey: messengerKey,
+        home: Scaffold(
+          body: ValueListenableBuilder<bool>(
+            valueListenable: onTab,
+            builder: (_, on, _) => on
+                ? ProjectsTab(
+                    controller: h.controller,
+                    newProjectController: () => form.controller,
+                  )
+                : const Text('another tab'),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Create project'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Save and start'));
+    await tester.pump();
+
+    onTab.value = false;
+    await tester.pump();
+    form.saveGate!.complete();
+    await tester.pump();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+
+    expect(tester.takeException(), isNull);
+    expect(find.textContaining('no free slot'), findsOneWidget);
+    expect(h.controller.openProjectId, isNotNull);
   });
 }

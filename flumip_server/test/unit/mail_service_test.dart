@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
+import 'package:flumip_server/src/services/mail_sender.dart';
 import 'package:flumip_server/src/services/mail_service.dart';
 import 'package:flumip_server/src/services/mipgen_service.dart';
 import 'package:flumip_server/src/services/project_service.dart';
@@ -62,6 +63,41 @@ final fake = FakeMailSender();
 final fakeProcess = FakeProcessRunner();
 
 void main() {
+  group('SmtpMailSender.serverFor', () {
+    // What mailer does with these flags is in the comment on serverFor: it
+    // always upgrades when STARTTLS is offered, and needs `ssl` for port 465.
+    Settings smtp({required int port, required bool startTLS}) => Settings(
+      smtpServer: 'smtp.uni.example',
+      smtpPort: port,
+      startTLS: startTLS,
+    );
+
+    test('port 465 is implicit TLS', () {
+      expect(
+        SmtpMailSender.serverFor(smtp(port: 465, startTLS: true)).ssl,
+        isTrue,
+      );
+      expect(
+        SmtpMailSender.serverFor(smtp(port: 587, startTLS: true)).ssl,
+        isFalse,
+      );
+    });
+
+    test('with the switch on, TLS is required and the certificate checked', () {
+      final server = SmtpMailSender.serverFor(smtp(port: 587, startTLS: true));
+      expect(server.allowInsecure, isFalse);
+      expect(server.ignoreBadCertificate, isFalse);
+    });
+
+    test('⚠️ with it off, TLS is opportunistic: an internal-CA relay works', () {
+      // mailer upgrades via STARTTLS whenever it is offered, so `allowInsecure`
+      // alone left such a relay failing on the certificate.
+      final server = SmtpMailSender.serverFor(smtp(port: 25, startTLS: false));
+      expect(server.allowInsecure, isTrue);
+      expect(server.ignoreBadCertificate, isTrue);
+    });
+  });
+
   withServerpod('MailService.sendTestMail', (sessionBuilder, endpoints) {
     // The mipgen trigger group finalizes a run, so stub the process runner too
     // rather than invoking real tools.

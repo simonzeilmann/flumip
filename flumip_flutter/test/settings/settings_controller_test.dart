@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/settings/settings_controller.dart';
 import 'package:flutter/foundation.dart';
@@ -58,6 +60,9 @@ class Harness {
   Object? testMailThrows;
   Object? authStatusThrows;
 
+  /// When set, the settings-password change waits for it: a save in flight.
+  Future<void>? holdSettingsPassword;
+
   final calls = <String>[];
   final messages = <String>[];
   final auth = ChangeNotifier();
@@ -91,6 +96,7 @@ class Harness {
       },
       setSettingsPassword: (password, newPassword) async {
         calls.add('settingsPassword "$password" -> "$newPassword"');
+        await holdSettingsPassword;
         if (settingsPasswordThrows != null) throw settingsPasswordThrows!;
       },
       smtpPasswordConfigured: (password) async {
@@ -337,6 +343,34 @@ void main() {
   });
 
   group('saving', () {
+    test('⚠️ a second click while a save is running sends nothing', () async {
+      // A double click with a new password typed sent the change twice; the
+      // second was checked against the password the first had just replaced.
+      final h = Harness(access: accessFixture(isAdmin: true));
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+      h.controller.form.password.text = 'old';
+      h.controller.form.newPassword.text = 'brand-new';
+      final release = Completer<void>();
+      h.holdSettingsPassword = release.future;
+
+      final first = h.controller.save();
+      await pumpEventQueue();
+      expect(h.controller.saving, isTrue);
+      final second = h.controller.save();
+      release.complete();
+      await Future.wait([first, second]);
+      await pumpEventQueue();
+
+      expect(h.calls.where((c) => c.startsWith('settingsPassword')), [
+        'settingsPassword "old" -> "brand-new"',
+      ]);
+      expect(h.calls.where((c) => c.startsWith('save ')).length, 1);
+      expect(h.controller.saving, isFalse);
+      expect(h.controller.errorMessage, isNull);
+      expect(h.messages, ['Settings updated successfully']);
+    });
+
     test('reports success and keeps the credential in step', () async {
       // The password may have just been changed; the one we authenticate with
       // has to follow, or every later save and test mail is refused.
@@ -549,6 +583,71 @@ void main() {
       expect(h.controller.authStatus, isNull);
       expect(h.controller.view, SettingsView.adminForm);
       expect(h.controller.errorMessage, isNull);
+    });
+  });
+
+  group('⚠️ coming back to the tab', () {
+    test("keeps an administrator's unsaved edits", () async {
+      // `TabBarView` disposes the pages it is not showing, so every visit
+      // calls load() again. It used to reload the settings, which refilled
+      // every field and cleared the typed secrets.
+      final h = Harness(access: accessFixture(isAdmin: true));
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+      final form = h.controller.form;
+      form.baseDir.text = '/edited';
+      form.oidcClientSecret.text = 'typed-secret';
+      form.smtpPassword.text = 'typed-smtp';
+
+      await h.controller.load();
+
+      expect(form.baseDir.text, '/edited');
+      expect(form.oidcClientSecret.text, 'typed-secret');
+      expect(form.smtpPassword.text, 'typed-smtp');
+      expect(h.calls.where((c) => c.startsWith('load ')).length, 1);
+      expect(
+        h.calls.where((c) => c == 'access').length,
+        2,
+        reason: 'still asked',
+      );
+      expect(h.controller.view, SettingsView.adminForm);
+    });
+
+    test('notices the administrator role going away', () async {
+      final h = Harness(access: accessFixture(isAdmin: true));
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+
+      h.access = accessFixture();
+      await h.controller.load();
+
+      expect(h.controller.view, SettingsView.noSettings);
+      expect(h.controller.settings, isNull);
+    });
+
+    test('a password-gate visitor keeps theirs too, as before', () async {
+      final h = Harness(access: accessFixture(passwordAccepted: true));
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+      h.controller.form.password.text = 'hunter2';
+      await h.controller.loadSettings();
+      h.controller.form.baseDir.text = '/edited';
+
+      await h.controller.load();
+
+      expect(h.controller.form.baseDir.text, '/edited');
+      expect(h.controller.view, SettingsView.adminForm);
+    });
+
+    test('an explicit reload still reloads', () async {
+      final h = Harness(access: accessFixture(isAdmin: true));
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+      h.controller.form.baseDir.text = '/edited';
+
+      await h.controller.loadSettings();
+
+      expect(h.controller.form.baseDir.text, settingsFixture().baseDir);
     });
   });
 

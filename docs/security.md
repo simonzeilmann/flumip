@@ -15,9 +15,11 @@ or SNP set is in [authorization.md](authorization.md); sign-in is in
   be listed: set `FLUMIP_ALLOWED_ORIGINS` to its origin, for example
   `https://tools.example.org`, several separated by commas.
 - **Behind a reverse proxy**, forward the original host
-  (`proxy_set_header Host $host;`, as in the README) or set `FLUMIP_PUBLIC_URL`.
-  Otherwise the app's own requests are refused with "This request came from a
-  page on another site".
+  (`proxy_set_header Host $http_host;`, as in the README) or set
+  `FLUMIP_PUBLIC_URL`. Otherwise the app's own requests are refused with "This
+  request came from a page on another site". With nginx, `$http_host` rather
+  than `$host`: `$host` has no port, so an install on a non-default port such
+  as `:8443` would be refused.
 - Serverpod's internal API port (9080) is not usable from a browser at all; the
   app uses `/api` on the web port. URL query parameters are ignored: arguments
   come from the request body only.

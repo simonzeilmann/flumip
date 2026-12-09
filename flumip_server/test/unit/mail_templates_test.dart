@@ -141,18 +141,32 @@ void main() {
       ]) {
         expect(part, contains('smtp.uni.example:587'));
         expect(part, contains('flumip@uni.example'));
-        expect(part, contains('on'));
+        expect(part, contains('STARTTLS, required'));
       }
     });
 
-    test('says STARTTLS is off when it is', () {
+    test('says TLS is only opportunistic when the switch is off', () {
+      // Not "off": mailer still upgrades whenever the server offers STARTTLS.
       const insecure = TestMailDetails(
         smtpServer: 'mail.local',
         smtpPort: 25,
         from: 'flumip@local',
         startTLS: false,
       );
-      expect(buildTestTextBody(insecure), contains('off'));
+      expect(
+        buildTestTextBody(insecure),
+        contains('STARTTLS, if offered, certificate not checked'),
+      );
+    });
+
+    test('says port 465 is implicit TLS', () {
+      const smtps = TestMailDetails(
+        smtpServer: 'smtp.provider.example',
+        smtpPort: 465,
+        from: 'flumip@uni.example',
+        startTLS: true,
+      );
+      expect(buildTestTextBody(smtps), contains('implicit (port 465)'));
     });
 
     test('shares the chrome with a real notification', () {

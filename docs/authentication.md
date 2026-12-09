@@ -147,12 +147,11 @@ Two places, and the environment always wins.
 
 ### In the Settings tab
 
-Open the Settings tab, enter the admin password, tick **Require sign-in**, and
-fill in:
+Open the Settings tab, enter the admin password, and fill in:
 
 | Field | Notes |
 | --- | --- |
-| OIDC issuer | No trailing slash |
+| OIDC issuer | With or without a trailing slash; both are matched |
 | Client ID | |
 | Client secret | Write-only. Empty means "keep what is stored" |
 | Public URL of this server | Needed behind a TLS-terminating proxy |
@@ -162,8 +161,17 @@ fill in:
 | Scopes | Defaults to `openid email profile` |
 | Sign-in button label | |
 
-Then press **Test connection** — it fetches the discovery document and shows
-either the provider's authorization endpoint or the error. Save.
+Then, in this order:
+
+1. **Save**, with **Require sign-in** still off.
+2. Press **Test connection**. It fetches the discovery document for the
+   **saved** settings and shows either the provider's authorization endpoint or
+   the error — which is why it comes after saving: on a first setup it would
+   otherwise report the configuration as incomplete, however complete the form
+   is. Fix and save again until it succeeds.
+3. Tick **Require sign-in** and save once more. From then on the settings
+   password is no longer accepted, so sign in with an address on the
+   administrator list to get back into Settings.
 
 Domain matching is on the full domain or a subdomain of it, case-insensitively:
 `uni.example` admits `a@uni.example` and `b@dept.uni.example`, and does **not**

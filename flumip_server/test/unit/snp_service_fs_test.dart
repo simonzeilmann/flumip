@@ -264,6 +264,59 @@ void main() {
         expect(snp.tbiPath, '$dir/panel.vcf.gz.tbi');
       }, tags: ['unit']);
 
+      test('⚠️ a failed set whose VCF is broken stays failed though both files '
+          'are there', () async {
+        // Both files being present said nothing about the bytes: the next
+        // reconcile promoted a set that had failed `vcfProblem` straight to
+        // ready, the pickers offered it, and mipgen died on it.
+        final root = await useTempCustomDir();
+        final dir = '$root/user/1';
+        Directory(dir).createSync(recursive: true);
+        File('$dir/panel.vcf.gz').writeAsBytesSync(plainGzip());
+        File('$dir/panel.vcf.gz.tbi').writeAsStringSync('i' * 8);
+        final snp = await seedSnp(
+          session,
+          custom: true,
+          folder: dir,
+          vcfPath: '',
+          tbiPath: '',
+          status: SnpImportStatus.failed,
+          statusMessage: 'That file is compressed with gzip, not bgzip',
+        );
+
+        await service.collectCustomSnps(session);
+
+        final after = (await Snp.db.findById(session, snp.id!))!;
+        expect(after.status, SnpImportStatus.failed);
+        expect(after.statusMessage, contains('bgzip'));
+        expect(after.vcfPath, isEmpty);
+      }, tags: ['unit']);
+
+      test('a failed set whose VCF is truncated stays failed too', () async {
+        final root = await useTempCustomDir();
+        final dir = '$root/user/1';
+        Directory(dir).createSync(recursive: true);
+        // A BGZF header, but the end-of-file block never arrived.
+        final whole = completeBgzf(filler: 48);
+        File(
+          '$dir/panel.vcf.gz',
+        ).writeAsBytesSync(whole.sublist(0, whole.length - 10));
+        File('$dir/panel.vcf.gz.tbi').writeAsStringSync('i' * 8);
+        final snp = await seedSnp(
+          session,
+          custom: true,
+          folder: dir,
+          status: SnpImportStatus.failed,
+          statusMessage: 'Something else entirely',
+        );
+
+        await service.collectCustomSnps(session);
+
+        final after = (await Snp.db.findById(session, snp.id!))!;
+        expect(after.status, SnpImportStatus.failed);
+        expect(after.statusMessage, contains('incomplete'));
+      }, tags: ['unit']);
+
       test(
         'leaves a running tabix job alone, but fails it once stale',
         () async {
@@ -337,6 +390,54 @@ void main() {
         final snp = (await Snp.db.find(session, where: (t) => t.id > 0)).single;
         expect(snp.status, SnpImportStatus.failed);
         expect(snp.statusMessage, contains('Interrupted'));
+      }, tags: ['unit']);
+
+      test('⚠️ at boot, fails an interrupted import whatever its heartbeat '
+          'says', () async {
+        // After a restart the heartbeat is seconds old, so the clock alone left
+        // the row reading downloading/indexing for half an hour — refused by
+        // retryImport and cancelUpload alike. At boot nothing in this process
+        // can still be importing.
+        final root = await useTempCustomDir();
+        final downloading = await seedSnp(
+          session,
+          name: 'cut-off download',
+          custom: true,
+          status: SnpImportStatus.downloading,
+          statusUpdated: DateTime.now().toUtc(),
+        );
+        final dir = '$root/user/2';
+        Directory(dir).createSync(recursive: true);
+        File('$dir/panel.vcf.gz').writeAsBytesSync(completeBgzf(filler: 48));
+        final indexing = await seedSnp(
+          session,
+          name: 'cut-off tabix',
+          custom: true,
+          folder: dir,
+          vcfPath: '$dir/panel.vcf.gz',
+          tbiPath: '',
+          status: SnpImportStatus.indexing,
+          statusUpdated: DateTime.now().toUtc(),
+        );
+
+        // Without the flag, a fresh heartbeat is still taken at its word.
+        await service.collectCustomSnps(session);
+        expect(
+          (await Snp.db.findById(session, downloading.id!))!.status,
+          SnpImportStatus.downloading,
+        );
+        expect(
+          (await Snp.db.findById(session, indexing.id!))!.status,
+          SnpImportStatus.indexing,
+        );
+
+        await service.collectCustomSnps(session, atBoot: true);
+
+        for (final snp in [downloading, indexing]) {
+          final after = (await Snp.db.findById(session, snp.id!))!;
+          expect(after.status, SnpImportStatus.failed, reason: snp.name);
+          expect(after.statusMessage, contains('Interrupted'));
+        }
       }, tags: ['unit']);
 
       test('leaves a live import alone', () async {
@@ -520,6 +621,52 @@ void main() {
         final settled = await reload(snp);
         expect(settled.status, SnpImportStatus.failed);
         expect(settled.statusMessage, contains('Retry'));
+        expect(settled.statusMessage, isNot(contains('No files arrived')));
+      }, tags: ['unit']);
+
+      test(
+        '⚠️ files that all arrived are settled, not called missing',
+        () async {
+          // Every PUT landed but finishUpload never came — the tab closed in
+          // between. This used to fail with "No files arrived" with both files
+          // sitting right there.
+          final root = await useTempCustomDir();
+          final snp = await pendingSlot(root, age: const Duration(hours: 2));
+          final old = DateTime.now().subtract(const Duration(hours: 2));
+          File('${snp.folder}/panel.vcf.gz')
+            ..writeAsBytesSync(completeBgzf(filler: 48))
+            ..setLastModifiedSync(old);
+          File('${snp.folder}/panel.vcf.gz.tbi')
+            ..writeAsStringSync('i' * 8)
+            ..setLastModifiedSync(old);
+
+          await service.collectCustomSnps(session);
+
+          final settled = await reload(snp);
+          expect(settled.status, SnpImportStatus.ready);
+          expect(settled.vcfPath, '${snp.folder}/panel.vcf.gz');
+          expect(settled.tbiPath, '${snp.folder}/panel.vcf.gz.tbi');
+        },
+        tags: ['unit'],
+      );
+
+      test('files that arrived broken are failed for what is wrong with '
+          'them', () async {
+        final root = await useTempCustomDir();
+        final snp = await pendingSlot(root, age: const Duration(hours: 2));
+        final old = DateTime.now().subtract(const Duration(hours: 2));
+        File('${snp.folder}/panel.vcf.gz')
+          ..writeAsBytesSync(plainGzip())
+          ..setLastModifiedSync(old);
+        File('${snp.folder}/panel.vcf.gz.tbi')
+          ..writeAsStringSync('i' * 8)
+          ..setLastModifiedSync(old);
+
+        await service.collectCustomSnps(session);
+
+        final settled = await reload(snp);
+        expect(settled.status, SnpImportStatus.failed);
+        expect(settled.statusMessage, contains('bgzip'));
         expect(settled.statusMessage, isNot(contains('No files arrived')));
       }, tags: ['unit']);
 

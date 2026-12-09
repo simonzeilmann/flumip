@@ -254,6 +254,11 @@ class SnpUploadRoute extends Route {
         'Refused an oversized upload for SNP ${snp.id}',
         level: LogLevel.warning,
       );
+      // ⚠️ Settle the row, as the truncated and dropped paths do. Without this
+      // the browser got its 413 but the row sat at `pending`, "Waiting for the
+      // files", until the abandoned-upload timer failed it with a message about
+      // a closed tab.
+      await snpService.failOversizedUpload(session, snp.id!, limit);
       return Response.contentTooLarge(
         body: Body.fromString('That file is larger than this server accepts.'),
       );

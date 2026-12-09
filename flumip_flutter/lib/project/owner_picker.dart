@@ -52,20 +52,32 @@ class OwnerPicker extends StatelessWidget {
         children: [
           const Text('Owner:'),
           const SizedBox(width: 10),
-          DropdownButton<int?>(
-            value: selected,
-            onChanged: onChanged,
-            items: [
-              DropdownMenuItem<int?>(
-                value: null,
-                child: Text(unownedLabel(publicMode: publicMode)),
-              ),
-              for (final user in listed)
+          // ⚠️ Flexible and expanded, like the department picker beside it:
+          // sized to its longest name, a ~33-character address ran off a
+          // 375px phone.
+          Flexible(
+            child: DropdownButton<int?>(
+              value: selected,
+              isExpanded: true,
+              onChanged: onChanged,
+              items: [
                 DropdownMenuItem<int?>(
-                  value: user.id,
-                  child: Text(ownerLabel(user)),
+                  value: null,
+                  child: Text(
+                    unownedLabel(publicMode: publicMode),
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
-            ],
+                for (final user in listed)
+                  DropdownMenuItem<int?>(
+                    value: user.id,
+                    child: Text(
+                      ownerLabel(user),
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ],
       ),

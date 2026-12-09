@@ -352,8 +352,38 @@ class MipgenService {
     session.log("Writing BED file: $bedFile", level: LogLevel.info);
     await fileService.writeStringToFile(session, bedFile, process.stdout);
 
-    project.bedFileCreated = true;
-    await projectService.updateProject(session, project);
+    // ⚠️ Only if the project still has the genome and the genes this BED was
+    // cut from. `project` was read before a script that may run for minutes;
+    // a genome changed meanwhile has just reset `bedFileCreated` (see
+    // `ProjectService.setGenomeById`), and setting it again here would mark a
+    // BED from the old genome's annotation as ready for the new one — a design
+    // on the wrong coordinates that nothing reports.
+    const changed =
+        'The genome or the genes of this project were changed while the BED '
+        'file was being built. Create it again.';
+    final current = await Project.db.findById(session, projectID);
+    if (current == null) {
+      throw ArgumentException(message: 'This project no longer exists.');
+    }
+    final sameGenes =
+        (current.genes ?? const <String>[]).join('\n') ==
+        (project.genes ?? const <String>[]).join('\n');
+    if (current.genome != project.genome || !sameGenes) {
+      session.log(
+        "Project ID: $projectID changed while its BED file was being built; "
+        "not marking it as created.",
+        level: LogLevel.warning,
+      );
+      throw ArgumentException(message: changed);
+    }
+    // Only this column, and only where the genome is still the one used: the
+    // whole row written back reverted anything the user changed meanwhile.
+    final updated = await Project.db.updateWhere(
+      session,
+      columnValues: (t) => [t.bedFileCreated(true)],
+      where: (t) => t.id.equals(projectID) & t.genome.equals(project.genome),
+    );
+    if (updated.isEmpty) throw ArgumentException(message: changed);
     session.log(
       "BED file created successfully for project ID: $projectID",
       level: LogLevel.info,
@@ -382,53 +412,114 @@ class MipgenService {
       "Starting generateMips for project ID: $projectID",
       level: LogLevel.info,
     );
-    var project = await projectService.getProject(session, projectID);
 
-    // ⚠️ Nothing used to stop a second start: `active` was written and never
-    // read, so a double click ran mipgen twice in the same directory, each run
-    // overwriting the other's files.
-    if (project.active || project.queuedAt != null) {
+    // ⚠️ Claimed *before* the row is read, and released only once this call
+    // has written its outcome (`active`, or `queuedAt`). Checking the row alone
+    // was not enough: `active` is only written after `_prepareRun`, the process
+    // start and the pid lookup, so two requests from a double click both read
+    // an idle row and both started mipgen in the same folder. Claiming first
+    // means a second request either finds the claim taken, or — once it is
+    // released — reads a row that already says what the first one did.
+    final claims = <String>[];
+    if (!_claim(claims, 'project:$projectID')) {
       throw ArgumentException(
-        message: project.active
-            ? 'MIP generation is already running for this project.'
-            : 'This project is already waiting for its turn to run.',
+        message: 'MIP generation is already running for this project.',
       );
     }
-    await _requireGuestRunSlot(session, project);
+    var queued = false;
+    var alreadyWaiting = false;
+    try {
+      var project = await projectService.getProject(session, projectID);
 
-    final run = await _prepareRun(session, project);
-
-    final limit = run.settings.maxConcurrentRuns;
-    if (limit > 0) {
-      final running = await Project.db.count(
-        session,
-        where: (t) => t.active.equals(true),
-      );
-      final waiting = await Project.db.count(
-        session,
-        where: (t) => t.queuedAt.notEquals(null),
-      );
-      // Behind anyone already waiting, even when a slot happens to be free
-      // this instant: first come, first served.
-      if (running >= limit || waiting > 0) {
-        project.queuedAt = DateTime.now().toUtc();
-        project.cleanup = deleteExcessFiles;
-        // Cleared now rather than at the start, so the tile stops showing the
-        // last run's verdict while this one waits.
-        project.error = '';
-        project.warning = '';
-        project.completedIn = null;
-        await projectService.updateProject(session, project);
-        session.log(
-          "Queued MIP generation for project ID: $projectID "
-          "($running of $limit running, $waiting waiting)",
-          level: LogLevel.info,
+      // ⚠️ Nothing used to stop a second start: `active` was written and never
+      // read, so a double click ran mipgen twice in the same directory, each
+      // run overwriting the other's files.
+      if (project.active || project.queuedAt != null) {
+        alreadyWaiting = !project.active;
+        throw ArgumentException(
+          message: project.active
+              ? 'MIP generation is already running for this project.'
+              : 'This project is already waiting for its turn to run.',
         );
-        return;
       }
-    }
+      await _requireGuestRunSlot(session, project, claims);
 
-    await _launch(session, project, run, deleteExcessFiles);
+      final run = await _prepareRun(session, project);
+
+      final limit = run.settings.maxConcurrentRuns;
+      if (limit > 0) {
+        final running = await Project.db.count(
+          session,
+          where: (t) => t.active.equals(true),
+        );
+        final waiting = await Project.db.count(
+          session,
+          where: (t) => t.queuedAt.notEquals(null),
+        );
+        // Behind anyone already waiting, even when a slot happens to be free
+        // this instant: first come, first served.
+        if (running >= limit || waiting > 0) {
+          project.queuedAt = DateTime.now().toUtc();
+          project.cleanup = deleteExcessFiles;
+          // Cleared now rather than at the start, so the tile stops showing the
+          // last run's verdict while this one waits.
+          project.error = '';
+          project.warning = '';
+          project.completedIn = null;
+          await Project.db.updateRow(
+            session,
+            project,
+            columns: (t) => [
+              t.queuedAt,
+              t.cleanup,
+              t.error,
+              t.warning,
+              t.completedIn,
+            ],
+          );
+          queued = true;
+          session.log(
+            "Queued MIP generation for project ID: $projectID "
+            "($running of $limit running, $waiting waiting)",
+            level: LogLevel.info,
+          );
+          return;
+        }
+      }
+
+      await _launch(session, project, run, deleteExcessFiles);
+    } finally {
+      claims.forEach(_starting.remove);
+      // ⚠️ Kick the queue after queueing, and only once the claim is released
+      // (startNextQueued claims the project it starts). The counts above are
+      // a snapshot: the run that held the last slot can finish — and find
+      // nothing queued — between them and the `queuedAt` write. This project
+      // then waited with nothing running, every later request queued behind
+      // it, and nothing was ever going to call startNextQueued again. It is
+      // limit-aware and FIFO, so when the slot really is taken it does
+      // nothing.
+      //
+      // A refusal because the project is *already waiting* kicks it too: our
+      // claim may be exactly what made a concurrent startNextQueued pass this
+      // project over. Never throws, so it cannot replace the refusal.
+      if (queued || alreadyWaiting) await startNextQueued(session);
+    }
+  }
+
+  /// Projects — and guests — whose run is being started by a request in this
+  /// server process right now. See [generateMips].
+  ///
+  /// ⚠️ In-process, because FLUMIP runs as one server process; the same holds
+  /// for the run limit and the poll chain. A second process would need a
+  /// database claim instead.
+  static final _starting = <String>{};
+
+  /// Takes [key] and records it in [held], or returns false when another
+  /// request already holds it. Synchronous, so check-and-take cannot interleave.
+  static bool _claim(List<String> held, String key) {
+    if (!_starting.add(key)) return false;
+    held.add(key);
+    return true;
   }
 
   /// Starts queued runs while there are free slots, oldest first.
@@ -454,26 +545,57 @@ class MipgenService {
           if (running >= limit) return;
         }
 
-        final next = await Project.db.findFirstRow(
+        final first = await Project.db.findFirstRow(
           session,
           where: (t) => t.queuedAt.notEquals(null),
           orderBy: (t) => t.queuedAt,
         );
-        if (next == null) return;
+        if (first == null) return;
 
-        next.queuedAt = null;
-        await sl<ProjectService>().updateProject(session, next);
+        // The same claim as [generateMips], so a Generate click cannot start
+        // this project between `queuedAt` being cleared and `active` being
+        // set. Taken means a request is looking at the project right now; it
+        // will refuse it (it is queued) and call this again once it lets go.
+        final claims = <String>[];
+        if (!_claim(claims, 'project:${first.id}')) return;
         try {
-          final run = await _prepareRun(session, next);
-          await _launch(session, next, run, next.cleanup);
-        } catch (e) {
-          session.log(
-            "Could not start the queued run for project ID: ${next.id}",
-            level: LogLevel.warning,
-            exception: e,
+          // Re-read under the claim: the row above may be stale by now.
+          final next = await Project.db.findById(session, first.id!);
+          if (next == null || next.queuedAt == null) continue;
+
+          next.queuedAt = null;
+          await Project.db.updateRow(
+            session,
+            next,
+            columns: (t) => [t.queuedAt],
           );
-          next.error = "MIP generation could not start: ${_short(e)}";
-          await sl<ProjectService>().updateProject(session, next);
+          if (next.active) continue;
+          try {
+            final run = await _prepareRun(session, next);
+            await _launch(session, next, run, next.cleanup);
+          } catch (e) {
+            session.log(
+              "Could not start the queued run for project ID: ${next.id}",
+              level: LogLevel.warning,
+              exception: e,
+            );
+            // ⚠️ `active`/`pid` from the row as it was before the launch, never
+            // from what `_launch` set on `next` in memory: this used to write
+            // `next` back whole, so a launch that failed after mipgen started
+            // stored `active = true` with an error and nothing polling it.
+            // `_launch` has already stopped such a run (see there).
+            next
+              ..active = false
+              ..pid = 0
+              ..error = "MIP generation could not start: ${_short(e)}";
+            await Project.db.updateRow(
+              session,
+              next,
+              columns: (t) => [t.active, t.pid, t.error],
+            );
+          }
+        } finally {
+          claims.forEach(_starting.remove);
         }
       }
     } catch (e, stackTrace) {
@@ -491,17 +613,26 @@ class MipgenService {
   /// One at a time per visitor, so that a single guest cannot fill the queue
   /// ahead of everybody else. Administrators and signed-in users are not
   /// limited.
-  Future<void> _requireGuestRunSlot(Session session, Project project) async {
+  ///
+  /// Claims the guest (see [generateMips]) before counting, so two of their
+  /// projects started in the same instant cannot both find the count at zero.
+  Future<void> _requireGuestRunSlot(
+    Session session,
+    Project project,
+    List<String> claims,
+  ) async {
     final who = await authz.principal(session);
     final userId = who.userId;
     if (!who.isGuest || userId == null) return;
 
-    final busy = await Project.db.count(
-      session,
-      where: (t) =>
-          t.owner.equals(userId) &
-          (t.active.equals(true) | t.queuedAt.notEquals(null)),
-    );
+    final busy = !_claim(claims, 'guest:$userId')
+        ? 1
+        : await Project.db.count(
+            session,
+            where: (t) =>
+                t.owner.equals(userId) &
+                (t.active.equals(true) | t.queuedAt.notEquals(null)),
+          );
     if (busy == 0) return;
 
     throw ArgumentException(
@@ -579,6 +710,23 @@ class MipgenService {
           message:
               'The SNP set "${snp.name}" is not usable '
               '(${snp.status.name}). Pick another one, or none, and try again.',
+        );
+      }
+
+      // Variants on another build's coordinates mask the wrong bases, and the
+      // design would look perfectly normal. The setter refuses this pairing
+      // now, but rows written before it did can still hold one. A null genome
+      // is an SNP set from before the link existed, which boot backfills.
+      if (snp.genome != null && snp.genome != project.genome) {
+        session.log(
+          "Refusing to run project ${project.id}: SNP ${snp.id} is for genome "
+          "${snp.genome}, the project for ${project.genome}.",
+          level: LogLevel.error,
+        );
+        throw ArgumentException(
+          message:
+              'The SNP set "${snp.name}" is for a different genome build. '
+              'Pick another one, or none, and try again.',
         );
       }
     }
@@ -731,15 +879,98 @@ class MipgenService {
     return cap > 0 && atLeastOne > cap ? cap : atLeastOne;
   }
 
+  /// How long [_launch] waits between looks for the pid of the mipgen it just
+  /// started, and how many looks it takes. About two seconds in all.
+  ///
+  /// Fields rather than constants so tests can take the wait out.
+  Duration pidLookupInterval = const Duration(milliseconds: 200);
+  int pidLookupAttempts = 10;
+
+  /// The columns a launch writes. Only these: the project object was read
+  /// before `_prepareRun` and the process start, and writing it back whole
+  /// reverted whatever the user changed in the meantime.
+  static List<Column> _launchColumns(ProjectTable t) => [
+    t.started,
+    t.active,
+    t.queuedAt,
+    t.error,
+    t.warning,
+    t.completedIn,
+    t.pid,
+    t.cleanup,
+  ];
+
+  /// The suffixes of mipgen's output files that the finish path reads (by
+  /// suffix, through [FileService]) to decide how a run ended.
+  static const _runOutputSuffixes = [
+    '.progress.txt',
+    '.$pickedMipsSuffix',
+    '.snp_mips.txt',
+    ucscTrackSuffix,
+  ];
+
+  /// Deletes the previous run's outputs from [projectDir], before a new run.
+  ///
+  /// ⚠️ mipgen only truncates its progress file once it gets past its own
+  /// start-up checks. A run that died before that — a bad argument, bwa not on
+  /// `PATH`, sh exiting 127 on a wrong executable — left the *previous* run's
+  /// files in place, and the finish path read those: the user was told the run
+  /// "was interrupted" instead of seeing mipgen's own last words, or the project
+  /// was marked complete with the old design. `mipgen.log` needs nothing: the
+  /// process start truncates it.
+  ///
+  /// By suffix, top level only, because that is exactly how the finish path
+  /// finds them. A file that is not there is fine; one that cannot be deleted
+  /// stops the launch, since running on would bring back the bug above.
+  Future<void> _clearPreviousOutputs(Session session, String projectDir) async {
+    final dir = Directory(projectDir);
+    if (!await dir.exists()) return;
+    await for (final entity in dir.list(followLinks: false)) {
+      if (entity is! File) continue;
+      if (!_runOutputSuffixes.any(entity.path.endsWith)) continue;
+      session.log(
+        "Deleting the previous run's ${entity.path}",
+        level: LogLevel.info,
+      );
+      try {
+        await entity.delete();
+      } on PathNotFoundException {
+        // Gone already, which is the point.
+      }
+    }
+  }
+
+  /// The pid of [project]'s mipgen, looked for for up to about two seconds.
+  ///
+  /// ⚠️ Not just once. mipgen is started through `/bin/sh`, and a lookup made
+  /// before the shell has exec'd it finds nothing. That stored pid 0, and the
+  /// first poll fifteen seconds later read pid 0 as "finished": the project was
+  /// marked failed, its slot freed and a failure email sent — while mipgen went
+  /// on running with nothing tracking it. Still 0 after every look means it
+  /// really is gone (it died at once), which the poll then reports as such.
+  Future<int> _findMipgenPid(Session session, Project project) async {
+    final processService = sl<ProcessService>();
+    // By folder, not by `-project_name`: names are free text and need not be
+    // unique, so the name could pick up another project's run. The same marker
+    // is what every later liveness check holds the pid to (isMipgenRunOf).
+    final marker = mipgenRunMarker("${project.folderName}");
+    for (var attempt = 1; ; attempt++) {
+      final pid = await processService.getProcessPID(session, "mipgen", marker);
+      if (pid > 0 || attempt >= pidLookupAttempts) return pid;
+      await Future<void>.delayed(pidLookupInterval);
+    }
+  }
+
   /// Starts mipgen for a prepared run and begins polling it.
+  ///
+  /// Throws if it could not. When it throws after mipgen was started, the run
+  /// has been stopped and [project] reset to idle with the reason in `error`.
   Future<void> _launch(
     Session session,
     Project project,
     ({Settings settings, List<String> args}) run,
     bool deleteExcessFiles,
   ) async {
-    ProjectService projectService = sl<ProjectService>();
-    ProcessService processService = sl<ProcessService>();
     final settings = run.settings;
     final arg = run.args;
     final projectID = project.id;
@@ -749,6 +980,7 @@ class MipgenService {
       level: LogLevel.info,
     );
     final projectDir = "${settings.projectDir}/${project.folderName}";
+    await _clearPreviousOutputs(session, projectDir);
     await sl<ProcessRunner>().start(
       settings.mipgenExecutable,
       arg,
@@ -760,38 +992,106 @@ class MipgenService {
       // is listed and downloadable like any other result file.
       outputPath: "$projectDir/$mipgenLogName",
     );
-    project.started = DateTime.now();
-    project.active = true;
-    project.queuedAt = null;
-    // ⚠️ Clear the last run's verdict. None of these were reset when a run
-    // started, so re-running a project that had failed left the old `error` in
-    // place — and the moment the new run finished successfully the project went
-    // straight back to reading "failed", with a message about something that had
-    // already been fixed.
-    project.error = '';
-    project.warning = '';
-    project.completedIn = null;
-    // By folder, not by `-project_name`: names are free text and need not be
-    // unique, so the name could pick up another project's run. The same marker
-    // is what every later liveness check holds the pid to (isMipgenRunOf).
-    var mipgenPID = await processService.getProcessPID(
-      session,
-      "mipgen",
-      mipgenRunMarker("${project.folderName}"),
-    );
-    project.pid = mipgenPID;
-    project.cleanup = deleteExcessFiles;
-    await projectService.updateProject(session, project);
-    session.log(
-      "MIP generation started with PID: $mipgenPID for project ID: $projectID",
-      level: LogLevel.info,
-    );
 
-    await scheduleMipgenProgressCheck(
-      session,
-      project,
-      delay: const Duration(seconds: 15),
-    );
+    // ⚠️ From here on mipgen is running, so a failure must not leave the
+    // project the way it used to: `active = true` stored (or about to be, by a
+    // caller writing the object back) with no poll scheduled, holding a run
+    // slot for good. Of the two ways out — schedule the poll anyway, or stop
+    // the run — only stopping holds in every case: the poll cannot help when
+    // the failure was the database write or the scheduling itself, and a
+    // poll of pid 0 would just report the still-running mipgen as failed.
+    var mipgenPID = 0;
+    try {
+      mipgenPID = await _findMipgenPid(session, project);
+      project.started = DateTime.now();
+      project.active = true;
+      project.queuedAt = null;
+      // ⚠️ Clear the last run's verdict. None of these were reset when a run
+      // started, so re-running a project that had failed left the old `error`
+      // in place — and the moment the new run finished successfully the
+      // project went straight back to reading "failed", with a message about
+      // something that had already been fixed.
+      project.error = '';
+      project.warning = '';
+      project.completedIn = null;
+      project.pid = mipgenPID;
+      project.cleanup = deleteExcessFiles;
+      await Project.db.updateRow(session, project, columns: _launchColumns);
+      session.log(
+        "MIP generation started with PID: $mipgenPID for project ID: $projectID",
+        level: LogLevel.info,
+      );
+
+      await scheduleMipgenProgressCheck(
+        session,
+        project,
+        delay: const Duration(seconds: 15),
+      );
+    } catch (e, stackTrace) {
+      session.log(
+        "MIP generation for project ID: $projectID started but could not be "
+        "tracked; stopping it.",
+        level: LogLevel.error,
+        exception: e,
+        stackTrace: stackTrace,
+      );
+      await _abandonLaunch(session, project, mipgenPID, e);
+      rethrow;
+    }
+  }
+
+  /// Stops a run [_launch] started but could not track, and puts [project]
+  /// back to idle with [cause] as its error. Best effort throughout: it runs
+  /// on the way out of a failure, and must not replace that failure.
+  Future<void> _abandonLaunch(
+    Session session,
+    Project project,
+    int knownPid,
+    Object cause,
+  ) async {
+    final processService = sl<ProcessService>();
+    try {
+      final pid = knownPid > 0
+          ? knownPid
+          : await processService.getProcessPID(
+              session,
+              "mipgen",
+              mipgenRunMarker("${project.folderName}"),
+            );
+      if (pid > 0) {
+        // Held to this project's run (isMipgenRunOf) before anything is killed.
+        await processService.terminateMipgenRun(session, project..pid = pid);
+      } else {
+        session.log(
+          "Could not find the mipgen of project ID: ${project.id} to stop it.",
+          level: LogLevel.warning,
+        );
+      }
+    } catch (e) {
+      session.log(
+        "Could not stop the untracked mipgen of project ID: ${project.id}",
+        level: LogLevel.error,
+        exception: e,
+      );
+    }
+
+    project
+      ..active = false
+      ..pid = 0
+      ..error = "MIP generation could not start: ${_short(cause)}";
+    try {
+      await Project.db.updateRow(
+        session,
+        project,
+        columns: (t) => [t.active, t.pid, t.error],
+      );
+    } catch (e) {
+      session.log(
+        "Could not record the failed start of project ID: ${project.id}",
+        level: LogLevel.error,
+        exception: e,
+      );
+    }
   }
 
   /// The last thing mipgen said before it stopped, or an empty string.
@@ -936,6 +1236,67 @@ class MipgenService {
         .run(project);
   }
 
+  /// The name Serverpod stores a scheduled [scheduleMipgenProgressCheck] under
+  /// (`FutureCallEntry.name`), from the generated `future_calls.dart`.
+  static const progressCheckCallName = 'CheckMipgenProgressRunFutureCall';
+
+  /// Picks the runs back up after a restart. Called once at startup.
+  ///
+  /// ⚠️ Without this nothing recovered a project left `active` with no poll
+  /// chain — a poll that threw before it was made robust, a launch that died
+  /// half-way — not even a restart: it held a run slot for good. Every active
+  /// project gets a progress check, and a finished or dead mipgen is then
+  /// finalised by the normal path. Projects that still have one pending are
+  /// skipped: pending checks survive a restart in the database, and a second
+  /// chain would mean two polls racing to finish the same run (two emails).
+  ///
+  /// Then the queue, once, so one left waiting with free slots gets going.
+  /// Never throws.
+  Future<void> recoverRuns(Session session) async {
+    try {
+      final active = await Project.db.find(
+        session,
+        where: (t) => t.active.equals(true),
+      );
+      if (active.isNotEmpty) {
+        final polled = <int>{};
+        final pending = await FutureCallEntry.db.find(
+          session,
+          where: (t) => t.name.equals(progressCheckCallName),
+        );
+        for (final entry in pending) {
+          try {
+            final id = (jsonDecode(entry.serializedObject ?? '') as Map)['id'];
+            if (id is int) polled.add(id);
+          } catch (_) {
+            // Not ours to judge; the scheduler reports broken entries itself.
+          }
+        }
+        for (final project in active) {
+          if (polled.contains(project.id)) continue;
+          session.log(
+            "Project ID: ${project.id} is active with nothing polling it; "
+            "scheduling a progress check.",
+            level: LogLevel.warning,
+          );
+          await scheduleMipgenProgressCheck(
+            session,
+            project,
+            delay: const Duration(seconds: 5),
+          );
+        }
+      }
+    } catch (e, stackTrace) {
+      session.log(
+        "Could not recover active MIP generation runs",
+        level: LogLevel.error,
+        exception: e,
+        stackTrace: stackTrace,
+      );
+    }
+    await startNextQueued(session);
+  }
+
   /// Marks the MIP generation process as finished for the specified project.
   ///
   /// \param session The current session.
@@ -959,19 +1320,35 @@ class MipgenService {
       throw ArgumentException(message: 'This project no longer exists.');
     }
 
-    if (project.cleanup) {
-      session.log(
-        "Deleting byproducts for project ID: ${project.id}",
-        level: LogLevel.info,
-      );
-      await fileService.deleteByproducts(session, project.id!);
-    }
-
-    // Finalize the project. Any failure while reading progress, sizing the
-    // output, or generating the UCSC track must not leave the project stuck in
-    // the active state, so the terminal bookkeeping (clearing the pid, marking
-    // the project inactive, and persisting it) always runs in `finally`.
+    // Finalize the project. Any failure while cleaning up, reading progress,
+    // sizing the output, or generating the UCSC track must not leave the
+    // project stuck in the active state, so the terminal bookkeeping (clearing
+    // the pid, marking the project inactive, and persisting it) always runs in
+    // `finally`.
     try {
+      // ⚠️ Inside the `try`, and with its own catch. It sat in front of it, so
+      // a project folder that had gone, or a `.sai` that would not delete,
+      // threw past the `finally`: the project stayed `active` with nothing
+      // polling it, holding a run slot for good. Leftover intermediates cost
+      // disk space, not a result, so this is logged rather than reported as
+      // a failed design.
+      if (project.cleanup) {
+        session.log(
+          "Deleting byproducts for project ID: ${project.id}",
+          level: LogLevel.info,
+        );
+        try {
+          await fileService.deleteByproducts(session, project.id!);
+        } catch (e, stackTrace) {
+          session.log(
+            "Could not delete the byproducts of project ID: ${project.id}",
+            level: LogLevel.warning,
+            exception: e,
+            stackTrace: stackTrace,
+          );
+        }
+      }
+
       var progress = await fileService.showMipsProgress(session, project.id!);
       if (progress.isEmpty) {
         session.log(
@@ -1058,7 +1435,22 @@ class MipgenService {
       }
       project.pid = 0;
       project.active = false;
-      await projectService.updateProject(session, project);
+      // ⚠️ Only what this path sets. `project` was read before the cleanup,
+      // the size count and the completeness check, and writing it back whole
+      // reverted any change a user made meanwhile — Keep longer, a share
+      // link, the notification switch.
+      await Project.db.updateRow(
+        session,
+        project,
+        columns: (t) => [
+          t.completedIn,
+          t.pid,
+          t.active,
+          t.error,
+          t.warning,
+          t.size,
+        ],
+      );
     }
 
     // A slot is free. Never throws, so it cannot disturb the notification.

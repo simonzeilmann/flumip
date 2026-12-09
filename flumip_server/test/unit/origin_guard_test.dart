@@ -7,6 +7,46 @@ import 'package:test/test.dart';
 // and whether Serverpod's own header middleware leaves the answer alone — is a
 // question for curl against a running server.
 void main() {
+  group('honoursSessionCookies', () {
+    test('⚠️ refuses when sign-in is off, nothing enforces and not public', () {
+      // FLUMIP_AUTH_ENABLED=false and a restart: stale sessions remain in the
+      // table and must not bring the app up signed in.
+      expect(
+        honoursSessionCookies(
+          enforcing: false,
+          canSignIn: false,
+          publicMode: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('honours them in every other state', () {
+      for (final (enforcing, canSignIn, publicMode) in [
+        // Enforcing without discovery after a restart during an outage.
+        (true, false, false),
+        (true, true, false),
+        // Sign-in possible.
+        (false, true, false),
+        // A public instance.
+        (false, false, true),
+        (true, true, true),
+      ]) {
+        expect(
+          honoursSessionCookies(
+            enforcing: enforcing,
+            canSignIn: canSignIn,
+            publicMode: publicMode,
+          ),
+          isTrue,
+          reason:
+              'enforcing $enforcing, canSignIn $canSignIn, '
+              'publicMode $publicMode',
+        );
+      }
+    });
+  });
+
   group('normalizeOrigin', () {
     test('lowercases and drops a trailing slash and the default port', () {
       expect(

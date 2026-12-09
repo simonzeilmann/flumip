@@ -200,6 +200,7 @@ void main() {
         config: configFor(),
         code: 'the-code',
         codeVerifier: 'the-verifier',
+        redirectUri: 'https://flumip.example/auth/callback',
       );
 
       final request = http.lastPostTo('$issuer/token')!;
@@ -215,6 +216,27 @@ void main() {
       expect(request.fields!['client_id'], 'flumip');
     });
 
+    test('sends the flow\'s redirect URI, not the configured one', () async {
+      // The public URL changed while somebody was at the provider: the token
+      // request has to repeat the redirect URI of *their* authorization
+      // request, or the provider answers invalid_grant.
+      http.stubProvider(
+        issuer: issuer,
+        idTokenClaims: {'iss': issuer, 'sub': 'u', 'aud': 'flumip', 'exp': 1},
+      );
+      await client.exchangeCode(
+        discovery: discovery,
+        config: configFor(redirectUri: 'https://new.example/auth/callback'),
+        code: 'c',
+        codeVerifier: 'v',
+        redirectUri: 'https://old.example/auth/callback',
+      );
+      expect(
+        http.lastPostTo('$issuer/token')!.fields!['redirect_uri'],
+        'https://old.example/auth/callback',
+      );
+    });
+
     test('authenticates with client_secret_basic', () async {
       http.stubProvider(
         issuer: issuer,
@@ -225,6 +247,7 @@ void main() {
         config: configFor(),
         code: 'c',
         codeVerifier: 'v',
+        redirectUri: 'https://flumip.example/auth/callback',
       );
       expect(http.lastPostTo('$issuer/token')!.basicAuth, ('flumip', 's3cret'));
     });
@@ -239,6 +262,7 @@ void main() {
         config: configFor(),
         code: 'c',
         codeVerifier: 'v',
+        redirectUri: 'https://flumip.example/auth/callback',
       );
       expect(result.idToken, 'a.b.c');
       expect(result.accessToken, 'the-access-token');
@@ -253,6 +277,7 @@ void main() {
           config: configFor(),
           code: 'c',
           codeVerifier: 'v',
+          redirectUri: 'https://flumip.example/auth/callback',
         ),
         throwsA(
           isA<FormatException>().having(
@@ -276,6 +301,7 @@ void main() {
           config: configFor(),
           code: 'c',
           codeVerifier: 'v',
+          redirectUri: 'https://flumip.example/auth/callback',
         ),
         throwsA(
           isA<HttpJsonException>().having(

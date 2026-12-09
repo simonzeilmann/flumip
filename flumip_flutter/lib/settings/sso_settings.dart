@@ -33,7 +33,17 @@ class SsoSettings extends StatelessWidget {
     required this.buttonLabelController,
     required this.status,
     required this.onTestConnection,
+    this.saved,
   });
+
+  /// The settings as the server holds them, or null when not known — then the
+  /// test button is always offered, as it used to be.
+  ///
+  /// The probe behind "Test connection" reads the *stored* configuration; the
+  /// endpoint takes nothing else. Compared with the fields so the button is not
+  /// offered while what it would test is not what is on screen. See
+  /// [_unsavedProbeInputs].
+  final Settings? saved;
 
   final TextEditingController issuerController;
   final TextEditingController clientIdController;
@@ -256,31 +266,72 @@ class SsoSettings extends StatelessWidget {
 
   /// Validates the configuration here, with a readable message, rather than at
   /// someone's first sign-in attempt. Same idea as the test email.
+  ///
+  /// ⚠️ Rebuilt on every keystroke in the fields the probe depends on — the
+  /// form's text fields do not rebuild the tab, only its switches do.
   Widget _testConnection(BuildContext context) {
-    final status = this.status;
-    return Row(
-      children: [
-        OutlinedButton(
-          onPressed: onTestConnection,
-          child: const Text('Test connection'),
-        ),
-        const SizedBox(width: 10),
-        if (status != null)
-          Expanded(
-            child: Text(
-              status.discoveryOk
-                  ? 'Reached the provider. Authorization endpoint: '
-                        '${status.authorizationEndpoint}'
-                  : status.discoveryError ?? 'Not configured yet.',
-              style: context.text.bodySmall?.copyWith(
-                color: status.discoveryOk
-                    ? context.status.success
-                    : context.colours.error,
-              ),
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        issuerController,
+        clientIdController,
+        clientSecretController,
+        publicUrlController,
+      ]),
+      builder: (context, _) {
+        final unsaved = _unsavedProbeInputs;
+        final status = this.status;
+        return Row(
+          children: [
+            OutlinedButton(
+              onPressed: unsaved ? null : onTestConnection,
+              child: const Text('Test connection'),
             ),
-          ),
-      ],
+            const SizedBox(width: 10),
+            if (unsaved)
+              Expanded(
+                child: Text(
+                  'Save first — this tests the saved settings.',
+                  style: context.text.bodySmall?.copyWith(
+                    color: context.colours.onSurfaceVariant,
+                  ),
+                ),
+              )
+            else if (status != null)
+              Expanded(
+                child: Text(
+                  status.discoveryOk
+                      ? 'Reached the provider. Authorization endpoint: '
+                            '${status.authorizationEndpoint}'
+                      : status.discoveryError ?? 'Not configured yet.',
+                  style: context.text.bodySmall?.copyWith(
+                    color: status.discoveryOk
+                        ? context.status.success
+                        : context.colours.error,
+                  ),
+                ),
+              ),
+          ],
+        );
+      },
     );
+  }
+
+  /// Whether a field the probe reads differs from what is saved.
+  ///
+  /// ⚠️ The probe checks the stored issuer, client ID and secret (whether the
+  /// configuration is complete, and discovery against that issuer) and reports
+  /// the redirect URI computed from the stored public URL. Testing a typed
+  /// configuration used to answer for the saved one instead: "Incomplete
+  /// configuration" on a fully filled-in first setup, and success for the old
+  /// issuer after a mistyped new one. Compared trimmed, as `toSettings` saves
+  /// them.
+  bool get _unsavedProbeInputs {
+    final saved = this.saved;
+    if (saved == null) return false;
+    return issuerController.text.trim() != saved.oidcIssuer.trim() ||
+        clientIdController.text.trim() != saved.oidcClientId.trim() ||
+        publicUrlController.text.trim() != saved.authPublicUrl.trim() ||
+        clientSecretController.text.trim().isNotEmpty;
   }
 
   /// Enforcement is deliberately conditional on a working configuration:

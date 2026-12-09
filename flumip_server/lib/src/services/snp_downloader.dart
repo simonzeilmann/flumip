@@ -136,6 +136,14 @@ class HttpSnpDownloader implements SnpDownloader {
       // ⚠️ DIRECT, never the environment: a proxy would resolve the name itself
       // and the pin below would be pinning the proxy, not the destination.
       ..findProxy = ((_) => 'DIRECT')
+      // ⚠️ Off, so the bytes written are the remote file exactly. The default
+      // sends `Accept-Encoding: gzip` and transparently inflates any response
+      // labelled `Content-Encoding: gzip` — which is how S3 and GCS serve a
+      // `.vcf.gz` stored with that metadata. Plain VCF text then went to disk
+      // under a `.vcf.gz` name, while the declared length was the compressed
+      // one, so the import died as "larger than the limit" or "stopped early".
+      // The file is already compressed; there is nothing to gain by asking.
+      ..autoUncompress = false
       ..connectionFactory = pinnedConnectionFactory(
         pins,
         connector: connector,
@@ -260,6 +268,11 @@ class HttpSnpDownloader implements SnpDownloader {
         // that makes `wget` and `curl` unusable for this — see the class doc.
         ..followRedirects = false;
       request.headers.set(HttpHeaders.acceptHeader, '*/*');
+      // With `autoUncompress` off, a server compressing on the fly would hand
+      // back gzip-of-bgzip that nothing here would undo. Ask for the file as
+      // stored. (An object *stored* with `Content-Encoding: gzip` comes back
+      // labelled that way regardless; its bytes are what is wanted.)
+      request.headers.set(HttpHeaders.acceptEncodingHeader, 'identity');
       final response = await request.close();
 
       if (response.statusCode >= 300 && response.statusCode < 400) {

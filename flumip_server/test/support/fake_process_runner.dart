@@ -53,6 +53,13 @@ class FakeProcessRunner implements ProcessRunner {
   ProcessResult? Function(String executable, List<String> arguments)?
   runHandler;
 
+  /// Awaited inside every `run`, before it answers: something that happens
+  /// *while* the tool is running, such as a user changing the project.
+  ///
+  /// Awaited rather than fired, because a test's session is one transaction:
+  /// a second query racing the service's own would break the savepoints.
+  Future<void> Function(String executable)? whileRunning;
+
   Object? runError;
   Object? startError;
 
@@ -70,6 +77,7 @@ class FakeProcessRunner implements ProcessRunner {
     _runStubs.clear();
     runError = null;
     runHandler = null;
+    whileRunning = null;
     startError = null;
     startOutput = null;
     defaultRunResult = ProcessResult(0, 0, '', '');
@@ -120,6 +128,7 @@ class FakeProcessRunner implements ProcessRunner {
       ),
     );
     if (runError != null) throw runError!;
+    await whileRunning?.call(executable);
     final handled = runHandler?.call(executable, arguments);
     return handled ?? _runStubs[executable] ?? defaultRunResult;
   }

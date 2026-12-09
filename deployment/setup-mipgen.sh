@@ -310,8 +310,13 @@ sudo chmod g-s "$FLUMIP_ROOT"
 # Git with nothing from the repository's own configuration that runs a program:
 # no hooks, no fsmonitor. Only matters for a tree someone else could write, which
 # mipgen_tree_trusted below refuses anyway; this is the second line.
+# core.fileMode=false: the execute bits are not MIPGEN's business. Upstream
+# tracks tools/extract_coding_gene_exons.sh as 644 and this script makes it
+# executable below (older installs did the same to every file), so with git's
+# default every re-run would see "changed" files, refuse to build on them, and
+# a moved pin would refuse to check out over them. Contents still count.
 mgit() {
-  git -c core.hooksPath=/dev/null -c core.fsmonitor=false "$@"
+  git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c core.fileMode=false "$@"
 }
 
 # Whether everything in MIPGEN/ belongs to you or root and nobody else can

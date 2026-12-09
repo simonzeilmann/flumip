@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flumip_server/src/auth/claims.dart';
+import 'package:flumip_server/src/auth/oidc_discovery.dart';
 
 /// The claims of an ID token received from the token endpoint.
 ///
@@ -131,7 +132,14 @@ class IdTokenClaims {
     required DateTime now,
     Duration skew = const Duration(minutes: 5),
   }) {
-    if (this.issuer != issuer) {
+    // ⚠️ Compared without trailing slashes. The configured issuer is stored
+    // stripped, and a provider that declares `https://idp/application/o/x/`
+    // sends exactly that in `iss`; an exact comparison refused every sign-in
+    // there. Discovery has already checked the provider's own issuer against
+    // the configured one the same way, so this accepts what discovery accepted
+    // and nothing more.
+    if (OidcDiscovery.normaliseIssuer(this.issuer) !=
+        OidcDiscovery.normaliseIssuer(issuer)) {
       throw FormatException(
         'The ID token was issued by "${this.issuer}" but "$issuer" was '
         'expected.',

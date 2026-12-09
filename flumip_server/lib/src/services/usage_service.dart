@@ -6,6 +6,7 @@ import 'package:serverpod/serverpod.dart';
 import '../generated/protocol.dart';
 import 'auth_service.dart';
 import 'process_runner.dart';
+import 'project_service.dart' show projectsExpire;
 
 /// One line of `df -P -k`, in bytes.
 typedef DfLine = ({
@@ -89,11 +90,16 @@ class UsageService {
       session,
       where: (t) => t.error.notEquals(''),
     );
-    final expiring = await Project.db.count(
-      session,
-      where: (t) =>
-          t.expires.notEquals(null) & t.keptIndefinitely.equals(false),
-    );
+    // ⚠️ Nothing expires on an instance that is not public, whatever the
+    // column says — the retired demo mode left dates there (see
+    // `projectExpires`, which is the rule this follows).
+    final expiring = projectsExpire
+        ? await Project.db.count(
+            session,
+            where: (t) =>
+                t.expires.notEquals(null) & t.keptIndefinitely.equals(false),
+          )
+        : 0;
 
     final snps = await Snp.db.count(session);
     final customSnps = await Snp.db.count(

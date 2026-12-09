@@ -212,7 +212,13 @@ class TestMailDetails {
 List<(String, String)> _testFacts(TestMailDetails d) => [
   ('SMTP server', '${d.smtpServer}:${d.smtpPort}'),
   ('From', d.from),
-  ('STARTTLS', d.startTLS ? 'on' : 'off'),
+  // Mirrors `SmtpMailSender.serverFor`: port 465 is implicit TLS, and with the
+  // switch off TLS is used when offered, without checking the certificate.
+  (
+    'TLS',
+    '${d.smtpPort == 465 ? 'implicit (port 465)' : 'STARTTLS'}, '
+        '${d.startTLS ? 'required' : 'if offered, certificate not checked'}',
+  ),
 ];
 
 String buildTestSubject() => 'FLUMIP test email';

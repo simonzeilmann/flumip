@@ -35,6 +35,7 @@ class SnpSectionController extends ChangeNotifier {
     required this._createUpload,
     required SnpUploadController uploads,
     required this._isAdmin,
+    this._mayAdminister,
     this._auth,
     this._access,
   }) : uploads = uploads {
@@ -64,6 +65,7 @@ class SnpSectionController extends ChangeNotifier {
   final Future<void> Function(CustomSnpRequestDto request) _importFromUrls;
   final Future<Snp> Function(CustomSnpRequestDto request) _createUpload;
   final bool Function() _isAdmin;
+  final bool Function()? _mayAdminister;
   final Listenable? _auth;
   final Listenable? _access;
 
@@ -93,6 +95,13 @@ class SnpSectionController extends ChangeNotifier {
   /// which menu items exist and whether the admin delete asks for a password.
   bool get isAdmin => _isAdmin();
 
+  /// Whether to offer the administrative delete at all: [isAdmin], or an install
+  /// without sign-in, where the settings password stands in for one.
+  ///
+  /// ⚠️ Not the same question as [isAdmin], which still decides whether the
+  /// dialog asks for that password. Falls back to [isAdmin] when not given.
+  bool get mayAdminister => _mayAdminister?.call() ?? isAdmin;
+
   /// One-off reports — the section turns these into snack bars.
   Stream<String> get messages => _messages.stream;
 
@@ -115,9 +124,14 @@ class SnpSectionController extends ChangeNotifier {
   }
 
   Future<void> load() async {
+    // ⚠️ [showGenome] reuses this controller, so an answer for the genome that
+    // was showing when this started must not land under the next one's heading.
+    // The newer load re-arms the poll; this one just goes away.
+    final genomeId = _genomeId;
     try {
-      final snps = await _loadSnps(_genomeId);
+      final snps = await _loadSnps(genomeId);
       final mine = await _loadMySnps();
+      if (genomeId != _genomeId) return;
       // ⚠️ Ordered here as well as on the server, and on our own copy. Without a
       // stable order the list reshuffles under the cursor every time a row is
       // written — a download bumping its byte count, or sharing being flipped —
@@ -128,8 +142,10 @@ class SnpSectionController extends ChangeNotifier {
       _mine = mine.map((s) => s.id).nonNulls.toSet();
       _errorMessage = null;
       _failures = 0;
+      _dropSettledUploads();
       _notify();
     } catch (e) {
+      if (genomeId != _genomeId) return;
       // A revoked session would otherwise re-report the same refusal every
       // couple of seconds, for as long as the tab is open.
       if (isAccessDenied(e)) {
@@ -144,6 +160,21 @@ class SnpSectionController extends ChangeNotifier {
       _notify();
     }
     _rearm();
+  }
+
+  /// Forgets a failed or cancelled upload once its row has settled.
+  ///
+  /// A row that reads `failed` or `ready` has a newer story than the upload's
+  /// message — the server's reason, and Retry — and the message would hide it.
+  /// A row still `pending` keeps the message until it is dismissed: there it is
+  /// the only explanation of why no files arrived.
+  void _dropSettledUploads() {
+    for (final snp in _snps ?? const <Snp>[]) {
+      final job = uploads[snp.id];
+      if (job != null && job.error != null && isTerminal(snp.status)) {
+        uploads.dismiss(snp.id!);
+      }
+    }
   }
 
   void _rearm() {

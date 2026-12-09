@@ -78,6 +78,7 @@ Future<Calls> pumpInputs(
   Snp? snp,
   Future<List<Snp>>? snpsForGenome,
   String? errorMessage,
+  bool snpUnavailable = false,
 }) async {
   final calls = Calls();
   await tester.pumpWidget(
@@ -91,6 +92,7 @@ Future<Calls> pumpInputs(
               project: project,
               genome: genome,
               snp: snp,
+              snpUnavailable: snpUnavailable,
               snpsForGenome: snpsForGenome,
               errorMessage: errorMessage,
               onDismissError: () {},
@@ -309,6 +311,25 @@ void main() {
 
       expect(find.text('dbSNP common'), findsOneWidget);
       expect(find.byType(DropdownButtonFormField<Snp?>), findsNothing);
+    });
+
+    testWidgets('⚠️ a finished project\'s set that has gone is not "None"', (
+      tester,
+    ) async {
+      // The run did use a set; it has since been deleted or un-shared.
+      await pumpInputs(
+        tester,
+        project: projectFixture(
+          genome: 3,
+          snp: 9,
+          completedIn: const Duration(minutes: 5),
+        ),
+        genome: genomeFixture(),
+        snpUnavailable: true,
+      );
+
+      expect(find.text('No longer available'), findsOneWidget);
+      expect(find.text('None'), findsNothing);
     });
   });
 

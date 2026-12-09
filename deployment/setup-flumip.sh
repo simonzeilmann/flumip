@@ -691,6 +691,7 @@ fi
 SERVICE_SECRET="$(openssl rand -hex 32)"
 
 DB_CONTAINER_CREATED=false
+DB_VOLUME_EXISTED=false
 
 if [[ "$DB_MODE" == "docker" ]]; then
   # >/dev/null rather than grep -q, for the SIGPIPE reason in fetch_build.
@@ -699,10 +700,29 @@ if [[ "$DB_MODE" == "docker" ]]; then
     docker start "$DB_CONTAINER" >/dev/null
     if ! $REUSED_SECRETS; then
       die "$DB_CONTAINER exists but $SECRETS_FILE has no password for it.
-Either restore that file, or remove the container and its volume to start over:
+Restore that file and run this script again. Only as a last resort, and only
+if no project in it is wanted, start over with an empty database; this deletes
+every project, design and setting FLUMIP has:
   docker rm -f $DB_CONTAINER && docker volume rm $DB_VOLUME"
     fi
+  elif docker volume inspect "$DB_VOLUME" >/dev/null 2>&1 && ! $REUSED_SECRETS; then
+    # The container was removed but its volume kept: the cluster in it, with
+    # the role and password of the install that made it, is the database. A
+    # password made up above would not open it, so do not start on it.
+    die "The database volume $DB_VOLUME exists, without its container, but
+$SECRETS_FILE has no password for it. Restore that file and run this script
+again: the container is recreated on the volume as it is. Only as a last
+resort, and only if no project in it is wanted, start over with an empty
+database; this deletes every project, design and setting FLUMIP has:
+  docker volume rm $DB_VOLUME"
   else
+    # The volume may still be there from a container someone removed. Then the
+    # image finds a cluster in it and ignores every POSTGRES_* below: the
+    # roles, their passwords and the database are the ones it already has.
+    if docker volume inspect "$DB_VOLUME" >/dev/null 2>&1; then
+      DB_VOLUME_EXISTED=true
+      echo -e "${GREEN}Database volume $DB_VOLUME already exists; using the database in it.${NC}"
+    fi
     echo -e "${GREEN}Starting $POSTGRES_IMAGE container $DB_CONTAINER on 127.0.0.1:$DB_PORT${NC}"
     # The volume mounts at /var/lib/postgresql, NOT /var/lib/postgresql/data:
     # postgres:18 sets PGDATA=/var/lib/postgresql/18/docker, so mounting the
@@ -751,11 +771,12 @@ Either restore that file, or remove the container and its volume to start over:
     sleep 1
   done
 
-  # Only for a container this run created. One that was already there is left
-  # exactly as it is: on an upgrade FLUMIP keeps connecting as the role it
-  # always has, and the README says how to move an older install off the
+  # Only for a container this run created on a new volume. One that was
+  # already there, or a kept volume, is left exactly as it is: on an upgrade
+  # FLUMIP keeps connecting as the role it always has (CREATE ROLE would fail
+  # on it), and the README says how to move an older install off the
   # superuser by hand.
-  if $DB_CONTAINER_CREATED && [[ "$DB_USER" != "postgres" ]]; then
+  if $DB_CONTAINER_CREATED && ! $DB_VOLUME_EXISTED && [[ "$DB_USER" != "postgres" ]]; then
     echo -e "${GREEN}Creating database role $DB_USER, owner of $DB_NAME${NC}"
     # The password reaches psql through the environment (docker exec -e NAME
     # copies it from this one), never on a command line, where ps would show it.
@@ -769,8 +790,10 @@ CREATE ROLE :"role" LOGIN PASSWORD :'pw';
 ALTER DATABASE :"db" OWNER TO :"role";
 SQL
     then
+      # Both were made by this run, on a volume that did not exist before it,
+      # so they hold nothing yet.
       die "Could not create the database role $DB_USER. Remove the new container and
-its volume, then re-run:
+its volume, which this run created and which hold no data yet, then re-run:
   docker rm -f $DB_CONTAINER && docker volume rm $DB_VOLUME"
     fi
   fi

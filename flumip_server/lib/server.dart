@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/auth/auth_runtime.dart';
 import 'package:flumip_server/src/auth/authentication_handler.dart';
+import 'package:flumip_server/src/services/mipgen_service.dart';
 import 'package:flumip_server/src/services/snp_service.dart';
 import 'package:serverpod/serverpod.dart';
 
@@ -184,13 +185,32 @@ void run(List<String> args) async {
   // data that changes only when somebody puts a file there.
   await pod.withSession(enableLogging: false, (session) async {
     try {
-      await sl<SnpService>().collectCustomSnps(session);
+      await sl<SnpService>().collectCustomSnps(session, atBoot: true);
     } catch (e, stackTrace) {
       // Never fatal. A server that will not start because a data directory is
       // missing is far worse than one whose SNP list is briefly stale, and the
       // "Collect" button re-runs exactly this.
       session.log(
         'Could not reconcile SNPs at startup; the server is running anyway.',
+        level: LogLevel.error,
+        exception: e,
+        stackTrace: stackTrace,
+      );
+    }
+  });
+
+  // Pick up MIP generation runs the restart left behind: a project still
+  // `active` with nothing polling it is checked (and finalised if its mipgen
+  // is gone), and a queue left waiting is started. See recoverRuns.
+  await pod.withSession(enableLogging: false, (session) async {
+    try {
+      await sl<MipgenService>().recoverRuns(session);
+    } catch (e, stackTrace) {
+      // Never fatal, for the same reason as above. recoverRuns does not throw;
+      // this is for whatever it calls that one day might.
+      session.log(
+        'Could not recover MIP generation runs at startup; the server is '
+        'running anyway.',
         level: LogLevel.error,
         exception: e,
         stackTrace: stackTrace,

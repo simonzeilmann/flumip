@@ -25,6 +25,8 @@ class ProjectInputsColumn extends StatelessWidget {
     required this.onRemoveGene,
     this.errorMessage,
     this.onDismissError,
+    this.snpUnavailable = false,
+    this.snpChoiceRevision = 0,
   });
 
   final Project project;
@@ -39,6 +41,14 @@ class ProjectInputsColumn extends StatelessWidget {
   /// The project's chosen SNP set, or null when it has none or it is still being
   /// fetched.
   final Snp? snp;
+
+  /// Whether [project] names an SNP set that could not be read — deleted, or
+  /// no longer shared. [snp] is null then, and "None" would be a lie about a
+  /// finished run.
+  final bool snpUnavailable;
+
+  /// Changes when an SNP choice was refused; see [SnpSelector.revision].
+  final int snpChoiceRevision;
 
   /// The SNP sets available for [genome].
   ///
@@ -136,7 +146,12 @@ class ProjectInputsColumn extends StatelessWidget {
         style: TextStyle(color: context.colours.onSurfaceVariant),
       );
     }
-    if (!_editable) return Text(snp?.name ?? 'None');
+    if (!_editable) {
+      final name = project.snp == null
+          ? 'None'
+          : snp?.name ?? (snpUnavailable ? 'No longer available' : 'Loading…');
+      return Text(name);
+    }
     if (snpsForGenome == null) {
       return const SizedBox(
         height: 20,
@@ -147,6 +162,7 @@ class ProjectInputsColumn extends StatelessWidget {
     return SnpSelector(
       snps: snpsForGenome!,
       selectedId: project.snp,
+      revision: snpChoiceRevision,
       onChanged: onSnpChanged,
     );
   }
@@ -192,10 +208,19 @@ class SnpSelector extends StatelessWidget {
     required this.snps,
     required this.selectedId,
     required this.onChanged,
+    this.revision = 0,
   });
 
   final Future<List<Snp>> snps;
   final int? selectedId;
+
+  /// Bumped by the caller when a choice was refused.
+  ///
+  /// ⚠️ The dropdown keeps its own value and reads [selectedId] only when it is
+  /// created, so a choice the server turned down stayed on screen as if it had
+  /// been taken. It is keyed on this and on [selectedId], so either change
+  /// builds it afresh from what the project actually has.
+  final int revision;
   final void Function(int? snpId) onChanged;
 
   @override
@@ -235,6 +260,7 @@ class SnpSelector extends StatelessWidget {
             // A form field rather than a bare DropdownButton, so it carries the
             // same outline and density as every other input.
             DropdownButtonFormField<Snp?>(
+              key: ValueKey((selectedId, revision)),
               initialValue: selected,
               isExpanded: true,
               decoration: const InputDecoration(helperText: 'Optional.'),

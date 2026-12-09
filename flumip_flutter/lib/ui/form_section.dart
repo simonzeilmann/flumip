@@ -70,10 +70,16 @@ class FormSection extends StatelessWidget {
 /// and a save error rendered at the top where nobody was looking.
 class FormSaveBar extends StatelessWidget {
   /// A single "Update settings" button, for the settings tab.
-  FormSaveBar({super.key, required VoidCallback onSave, required this.maxWidth})
-    : children = [
-        FilledButton(onPressed: onSave, child: const Text('Update settings')),
-      ];
+  ///
+  /// A null [onSave] disables it — while a save is running, so a double click
+  /// cannot send the same change twice.
+  FormSaveBar({
+    super.key,
+    required VoidCallback? onSave,
+    required this.maxWidth,
+  }) : children = [
+         FilledButton(onPressed: onSave, child: const Text('Update settings')),
+       ];
 
   /// Any set of actions, right-aligned and spaced. The create-project form
   /// needs three.

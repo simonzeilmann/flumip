@@ -1027,6 +1027,17 @@ class EndpointSnp extends EndpointFlumip {
   ///
   /// Read before a delete is confirmed, so the dialog can name them rather than
   /// warning in the abstract.
+  ///
+  /// ⚠️ **Named only where the caller may see the project.** Seeing the set is
+  /// not enough: every shared and every global set is visible to everybody, and
+  /// this used to list every project using one — so any signed-in user, or a
+  /// guest on a public instance, could read the names of other people's private
+  /// projects. A project the caller may not see is still *counted*, as an entry
+  /// with id 0 and no name of its own, so the owner's delete dialog keeps
+  /// warning that the set is in use rather than reading "not used anywhere".
+  /// Administrators and an install without sign-in see everything, as
+  /// [AuthorizationService.visibleProjects] decides. [deleteSnpAsAdmin] reads
+  /// the unfiltered list from the service, not this.
   _ida.Future<List<_idqeum9a.SnpUsageDto>> snpUsage(int snpId) =>
       caller.callServerEndpoint<List<_idqeum9a.SnpUsageDto>>(
         'snp',

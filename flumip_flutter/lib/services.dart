@@ -58,7 +58,15 @@ final bool uploadsAvailable = resolveUploadsAvailable();
 /// separate change with real design choices in it. A `var` rather than a `final`
 /// at least means a test *can* assign a fake before pumping a widget — which is
 /// how this would be used before something better exists.
-var client = Client(apiUrl)..connectivityMonitor = FlutterConnectivityMonitor();
+///
+/// ⚠️ Every failed call is shown to [authController], which reacts to a 401 by
+/// checking whether the session still exists and, if not, bringing back the
+/// sign-in screen. Read through the closure, not captured: [installServices]
+/// replaces the controller after this is built.
+var client = Client(
+  apiUrl,
+  onFailedCall: (_, error, _) => authController.onCallFailed(error),
+)..connectivityMonitor = FlutterConnectivityMonitor();
 
 /// Sign-in state for the whole app.
 ///
@@ -139,6 +147,9 @@ SnpSectionController createSnpSectionController(int genomeId) =>
       createUpload: (request) => client.snp.createUpload(request),
       uploads: snpUploads,
       isAdmin: () => accessController.isAdmin,
+      // ⚠️ Offers the administrative delete on an install without sign-in too,
+      // where nobody is `isAdmin` and the settings password is the credential.
+      mayAdminister: () => accessController.mayAdminister,
       auth: authController,
       access: accessController,
     );

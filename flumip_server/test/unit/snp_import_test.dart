@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flumip_server/service_locator.dart';
@@ -26,8 +27,39 @@ class NoScheduleSnpService extends SnpService {
   }
 }
 
+/// [FakeSnpDownloader] that can run something of the test's own on every
+/// progress report, before the import's handler sees it — standing in for a
+/// user who renames or unshares the set while it downloads.
+class HookedSnpDownloader extends FakeSnpDownloader {
+  Future<void> Function()? onEachProgress;
+
+  @override
+  void reset() {
+    super.reset();
+    onEachProgress = null;
+  }
+
+  @override
+  Future<int> download(
+    Uri url,
+    File target, {
+    required int maxBytes,
+    required List<String> allowedHosts,
+    required FutureOr<void> Function(int received, int? total) onProgress,
+  }) => super.download(
+    url,
+    target,
+    maxBytes: maxBytes,
+    allowedHosts: allowedHosts,
+    onProgress: (received, total) async {
+      await onEachProgress?.call();
+      await onProgress(received, total);
+    },
+  );
+}
+
 final fake = FakeProcessRunner();
-final downloader = FakeSnpDownloader();
+final downloader = HookedSnpDownloader();
 
 void main() {
   withServerpod('SnpService.runImport', (sessionBuilder, endpoints) {
@@ -185,6 +217,66 @@ void main() {
         // Zero is what the app reads as "unknown", and it draws an
         // indeterminate bar rather than one stuck at nothing.
         expect((await reload(snp)).status, SnpImportStatus.ready);
+      }, tags: ['unit']);
+    });
+
+    group('edits made while it runs', () {
+      test('⚠️ a rename and an unshare made mid-download survive it', () async {
+        // The import holds the row it loaded at the start and wrote the whole
+        // of it back on every heartbeat and status change, so a rename was
+        // undone a couple of seconds later — and a set its owner had just made
+        // private went straight back to shared.
+        final snp = await pendingImport(
+          tbiUrl: 'https://example.org/panel.vcf.gz.tbi',
+        );
+        snp.private = false;
+        await Snp.db.updateRow(session, snp);
+        downloader.stub(
+          'https://example.org/panel.vcf.gz',
+          bytes: 1000,
+          progress: [(250, 1000), (750, 1000)],
+        );
+        var edited = false;
+        downloader.onEachProgress = () async {
+          if (edited) return;
+          edited = true;
+          final current = (await Snp.db.findById(session, snp.id!))!;
+          await Snp.db.updateRow(
+            session,
+            current
+              ..name = 'renamed meanwhile'
+              ..description = 'new words'
+              ..private = true,
+          );
+        };
+
+        await NoScheduleSnpService().runImport(session, snp.id!);
+
+        final done = await reload(snp);
+        expect(done.status, SnpImportStatus.ready);
+        expect(done.name, 'renamed meanwhile');
+        expect(done.description, 'new words');
+        expect(done.private, isTrue);
+      }, tags: ['unit']);
+
+      test('so does one made before tabix runs on a set with no index', () async {
+        final snp = await pendingImport();
+        var edited = false;
+        downloader.onEachProgress = () async {
+          if (edited) return;
+          edited = true;
+          final current = (await Snp.db.findById(session, snp.id!))!;
+          await Snp.db.updateRow(session, current..name = 'renamed again');
+        };
+        // tabix "succeeds" but writes nothing, so this ends in `failed` — which
+        // is a status write of its own and must not take the name with it.
+        fake.stubRun('tabix', exitCode: 0);
+
+        await NoScheduleSnpService().runImport(session, snp.id!);
+
+        final done = await reload(snp);
+        expect(done.status, SnpImportStatus.failed);
+        expect(done.name, 'renamed again');
       }, tags: ['unit']);
     });
 

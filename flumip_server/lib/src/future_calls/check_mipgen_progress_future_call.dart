@@ -59,18 +59,51 @@ class CheckMipgenProgressFutureCall extends FutureCall<Project> {
       "Checking MIP generation progress for project ID: ${project.id}",
       level: LogLevel.info,
     );
-    if (await processService.checkIfMipgenProcessIsRunning(session, project)) {
+    // ⚠️ Nothing below may end the chain by throwing. Serverpod 4.1 does not
+    // retry a future call that throws: the manager logs it and deletes the
+    // entry (`FutureCallManager._runFutureCall`). So a `ps` that timed out, a
+    // database blip, a finish path that failed before its `finally` — any of
+    // them left the project `active` with nothing polling it, holding a run
+    // slot until somebody noticed. Try again later instead; the guards above
+    // make that safe once the run has been finalised after all.
+    try {
+      if (await processService.checkIfMipgenProcessIsRunning(
+        session,
+        project,
+      )) {
+        session.log(
+          "MIP generation process is still running for project ID: "
+          "${project.id}",
+          level: LogLevel.info,
+        );
+        await mipgenService.scheduleMipgenProgressCheck(session, project);
+      } else {
+        session.log(
+          "MIP generation process has finished for project ID: ${project.id}",
+          level: LogLevel.info,
+        );
+        await mipgenService.mipgenIsFinished(session, project);
+      }
+    } catch (e, stackTrace) {
       session.log(
-        "MIP generation process is still running for project ID: ${project.id}",
-        level: LogLevel.info,
+        "MIP progress check for project ${project.id} failed; trying again in "
+        "${progressCheckRetryDelay.inSeconds} s.",
+        level: LogLevel.error,
+        exception: e,
+        stackTrace: stackTrace,
       );
-      await mipgenService.scheduleMipgenProgressCheck(session, project);
-    } else {
-      session.log(
-        "MIP generation process has finished for project ID: ${project.id}",
-        level: LogLevel.info,
+      // If this throws too, the database is gone; startup recovery
+      // (`MipgenService.recoverRuns`) is the backstop.
+      await mipgenService.scheduleMipgenProgressCheck(
+        session,
+        project,
+        delay: progressCheckRetryDelay,
       );
-      await mipgenService.mipgenIsFinished(session, project);
     }
   }
 }
+
+/// How long a progress check that failed waits before trying again. Longer
+/// than the normal interval, so a fault that persists is logged once a minute
+/// rather than every ten seconds.
+const progressCheckRetryDelay = Duration(minutes: 1);

@@ -61,6 +61,11 @@ ROOTS = [
 ]
 
 
+class ProtocolError(Exception):
+    """The conversation itself went wrong: no answer, a closed pipe, or a
+    JSON-RPC error. Exits 2, where a tool reporting an error exits 1."""
+
+
 class Session:
     def __init__(self, argv):
         env = dict(os.environ)
@@ -69,7 +74,13 @@ class Session:
              f'{HOME}/.local/state/Dart/install/bin'])
         self.proc = subprocess.Popen(
             argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL, text=True, env=env)
+            stderr=subprocess.DEVNULL, env=env)
+        # Read from the descriptor with os.read, never through proc.stdout: a
+        # buffered readline() pulls in a whole buffer-full, which can hold the
+        # answer behind a notification, and select() cannot see what sits in
+        # Python's buffer, so it waited out TIMEOUT on an answer already here.
+        self.out_fd = self.proc.stdout.fileno()
+        self.pending = b''
         self.next_id = 0
         self.request('initialize', {
             'protocolVersion': '2025-06-18',
@@ -79,7 +90,7 @@ class Session:
         self.send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
 
     def send(self, message):
-        self.proc.stdin.write(json.dumps(message) + '\n')
+        self.proc.stdin.write((json.dumps(message) + '\n').encode())
         self.proc.stdin.flush()
 
     def request(self, method, params=None):
@@ -89,22 +100,36 @@ class Session:
             message['params'] = params
         self.send(message)
         while True:
-            ready, _, _ = select.select([self.proc.stdout], [], [], TIMEOUT)
-            if not ready:
-                sys.exit(f'No answer to {method} within {TIMEOUT:.0f} s.')
-            line = self.proc.stdout.readline()
-            if not line:
-                sys.exit(f'The MCP server closed the connection during {method}.')
             try:
-                reply = json.loads(line)
+                reply = json.loads(self.read_line(method))
             except ValueError:
+                continue
+            if not isinstance(reply, dict):
                 continue
             if 'method' in reply and 'id' in reply:
                 self.answer(reply)
             elif reply.get('id') == self.next_id:
                 if 'error' in reply:
-                    sys.exit(f"{method}: {reply['error'].get('message', reply['error'])}")
+                    raise ProtocolError(
+                        f"{method}: {reply['error'].get('message', reply['error'])}")
                 return reply['result']
+
+    def read_line(self, method):
+        """The server's next line, from what was read before or the pipe."""
+        while b'\n' not in self.pending:
+            ready, _, _ = select.select([self.out_fd], [], [], TIMEOUT)
+            if not ready:
+                raise ProtocolError(f'No answer to {method} within {TIMEOUT:.0f} s.')
+            chunk = os.read(self.out_fd, 65536)
+            if not chunk:
+                if self.pending:
+                    line, self.pending = self.pending, b''
+                    return line
+                raise ProtocolError(
+                    f'The MCP server closed the connection during {method}.')
+            self.pending += chunk
+        line, _, self.pending = self.pending.partition(b'\n')
+        return line
 
     def answer(self, request):
         """The server asking the client something. Only roots are offered."""
@@ -228,7 +253,7 @@ def main(args):
                 try:
                     for res in session.request('resources/list')['resources']:
                         print(f"resource {res['uri']}")
-                except SystemExit:
+                except ProtocolError:
                     pass
             elif command == 'call':
                 if not args:
@@ -257,4 +282,8 @@ def main(args):
 
 
 if __name__ == '__main__':
-    main(sys.argv[1:])
+    try:
+        main(sys.argv[1:])
+    except ProtocolError as e:
+        print(e, file=sys.stderr)
+        sys.exit(2)

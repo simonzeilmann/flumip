@@ -20,6 +20,10 @@ const _guestSnpRefusal =
     'Adding SNP sets is not available on this public server. Use one of the '
     'SNP sets it provides.';
 
+/// What [SnpEndpoint.snpUsage] says in place of a project the caller may not
+/// see. Shown as one bullet per such project in the delete dialog.
+const _hiddenProjectName = "(a project you don't have access to)";
+
 const _guestImportRefusal =
     'On this public server SNP sets can only be uploaded, not fetched from '
     'a URL.';
@@ -303,6 +307,16 @@ class SnpEndpoint extends FlumipEndpoint {
           snp.status == SnpImportStatus.indexing) {
         throw ArgumentException(message: 'This import is already running.');
       }
+      // ⚠️ A `ready` set is refused too. The app only offers Retry on a failed
+      // one, but through the API a ready URL import that designs are using
+      // could be fetched again over the top of itself — and the reset below
+      // takes it out of the pickers while it happens.
+      if (snp.status != SnpImportStatus.failed &&
+          snp.status != SnpImportStatus.pending) {
+        throw ArgumentException(
+          message: 'This SNP set is ready; there is nothing to retry.',
+        );
+      }
 
       // Re-validate: the allowlist may have been tightened, or the host may now
       // resolve somewhere it did not before.
@@ -470,11 +484,33 @@ class SnpEndpoint extends FlumipEndpoint {
   ///
   /// Read before a delete is confirmed, so the dialog can name them rather than
   /// warning in the abstract.
+  ///
+  /// ⚠️ **Named only where the caller may see the project.** Seeing the set is
+  /// not enough: every shared and every global set is visible to everybody, and
+  /// this used to list every project using one — so any signed-in user, or a
+  /// guest on a public instance, could read the names of other people's private
+  /// projects. A project the caller may not see is still *counted*, as an entry
+  /// with id 0 and no name of its own, so the owner's delete dialog keeps
+  /// warning that the set is in use rather than reading "not used anywhere".
+  /// Administrators and an install without sign-in see everything, as
+  /// [AuthorizationService.visibleProjects] decides. [deleteSnpAsAdmin] reads
+  /// the unfiltered list from the service, not this.
   Future<List<SnpUsageDto>> snpUsage(Session session, int snpId) async {
     try {
       final snp = await _requireSnp(session, snpId);
       await authz.requireSnpAccess(session, snp);
-      return await snpService.snpUsage(session, snpId);
+      final usage = await snpService.snpUsage(session, snpId);
+      if (usage.isEmpty) return usage;
+      final visible = (await authz.visibleProjects(
+        session,
+        matching: (t) => t.snp.equals(snpId),
+      )).map((p) => p.id).toSet();
+      return [
+        for (final u in usage)
+          visible.contains(u.projectId)
+              ? u
+              : SnpUsageDto(projectId: 0, projectName: _hiddenProjectName),
+      ];
     } catch (e) {
       session.log(
         'Error reading usage of SNP $snpId',

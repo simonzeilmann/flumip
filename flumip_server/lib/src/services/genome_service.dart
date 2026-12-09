@@ -178,20 +178,40 @@ class GenomeService {
       "Processing genome folder: ${genomeFolder.path}",
       level: LogLevel.info,
     );
+    if (existingGenome.indexing) {
+      await _settleIndexingWithNoProcess(session, existingGenome);
+    }
+
+    // ⚠️ `indexing` is deliberately not derived from the files here. This used
+    // to set it whenever *any* bwa output was present, which is exactly what a
+    // failed `bwa index` leaves behind (`.pac`, `.ann`, `.amb`) — and with no
+    // poller scheduled nothing ever cleared it, so from then on `indexFasta`
+    // and `deleteFastaIndex` both refused the genome for good. The flag belongs
+    // to `indexFasta`, which sets it, and `indexIsFinished`, which clears it.
+    var foundIndex = false;
     for (var genomeFile in genomeFolder.listSync().whereType<Directory>()) {
       if (genomeFile.path.endsWith("fa")) {
         var faFilesString = Directory(genomeFile.path).listSync().toString();
         if (_containsFaIndexFiles(faFilesString)) {
           existingGenome.indexed = true;
-        } else if (_isIndexing(faFilesString)) {
-          existingGenome.indexing = true;
+          foundIndex = true;
         }
       } else if (genomeFile.path.endsWith("snp")) {
         await _processSnpFolder(session, existingGenome, genomeFile);
       }
     }
     existingGenome.size = await fileService.getDirSize(genomeFolder.path);
-    await Genome.db.updateRow(session, existingGenome);
+    // ⚠️ Only the columns this scan computed. `getDirSize` over a genome tree can
+    // take minutes, and writing back the whole row loaded before it reverted
+    // whatever landed meanwhile — `indexIsFinished` clearing `indexing`, or an
+    // administrator's `updateGenome`. `indexed` is written only when the scan
+    // actually found a complete index, so a stale `false` loaded at the start
+    // cannot undo an index that finished during the walk.
+    await Genome.db.updateRow(
+      session,
+      existingGenome,
+      columns: (t) => [t.size, if (foundIndex) t.indexed],
+    );
     session.log(
       "Genome folder processed: ${genomeFolder.path}",
       level: LogLevel.info,
@@ -354,12 +374,52 @@ class GenomeService {
         filesString.contains(".fa.ann");
   }
 
-  bool _isIndexing(String filesString) {
-    return filesString.contains(".fa.amb") ||
-        filesString.contains(".fa.pac") ||
-        filesString.contains(".fa.sa") ||
-        filesString.contains(".fa.bwt") ||
-        filesString.contains(".fa.ann");
+  /// Clears `indexing` on [genome] when no `bwa index` for it is running.
+  ///
+  /// Recovers the rows the scan itself used to strand (see
+  /// [_processGenomeFolder]): `indexing` set from leftover files, no poller and
+  /// no process, refused by `indexFasta` and `deleteFastaIndex` for good. It
+  /// asks exactly what `CheckIndexProgressFutureCall` asks —
+  /// `checkIfIndexProcessIsRunning`, which only counts the stored PID while it
+  /// is still `bwa index` on this genome's FASTA — and resolves through
+  /// [indexIsFinished] as that poller would. So for a genome a live poller owns
+  /// this is at worst the poller's own next answer a minute early, and a build
+  /// that is still running is left alone.
+  ///
+  /// Never throws: a liveness check that cannot be made leaves the row as it
+  /// is rather than failing the whole scan.
+  Future<void> _settleIndexingWithNoProcess(
+    Session session,
+    Genome genome,
+  ) async {
+    try {
+      if (await sl<ProcessService>().checkIfIndexProcessIsRunning(
+        session,
+        genome,
+      )) {
+        return;
+      }
+      // Fresh, because `indexIsFinished` writes the row it is given.
+      final current = await Genome.db.findById(session, genome.id!);
+      if (current == null || !current.indexing) return;
+      session.log(
+        'Genome ${genome.id} read "indexing" with no bwa running for it; '
+        'settling it.',
+        level: LogLevel.warning,
+      );
+      await indexIsFinished(session, current);
+      genome
+        ..indexing = current.indexing
+        ..indexed = current.indexed;
+    } catch (e, stackTrace) {
+      session.log(
+        'Could not check whether genome ${genome.id} is still being indexed; '
+        'leaving it as it is.',
+        level: LogLevel.warning,
+        exception: e,
+        stackTrace: stackTrace,
+      );
+    }
   }
 
   /// Gets the file path with the specified extension from a directory.

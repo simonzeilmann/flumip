@@ -2,9 +2,11 @@ import 'dart:io';
 
 import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
+import 'package:flumip_server/src/services/file_service.dart';
 import 'package:flumip_server/src/services/mipgen_service.dart';
 import 'package:flumip_server/src/services/project_service.dart';
 import 'package:flumip_server/src/services/ucsc_track.dart';
+import 'package:serverpod/protocol.dart' show FutureCallEntry;
 import 'package:serverpod/serverpod.dart';
 import 'package:test/test.dart';
 
@@ -19,12 +21,62 @@ import '../support/temp_dir.dart';
 /// MipgenService with the future-call scheduling stubbed out, so generateMips
 /// can be tested without the serverpod future-call machinery.
 class NoScheduleMipgenService extends MipgenService {
+  NoScheduleMipgenService() {
+    // The fake answers at once; no need to wait between pid lookups.
+    pidLookupInterval = Duration.zero;
+  }
+
   @override
   Future<void> scheduleMipgenProgressCheck(
     Session session,
     Project project, {
     Duration delay = const Duration(seconds: 10),
   }) async {}
+}
+
+/// Records which projects a progress check was scheduled for.
+class RecordingScheduleMipgenService extends NoScheduleMipgenService {
+  final scheduled = <int>[];
+
+  @override
+  Future<void> scheduleMipgenProgressCheck(
+    Session session,
+    Project project, {
+    Duration delay = const Duration(seconds: 10),
+  }) async {
+    scheduled.add(project.id!);
+  }
+}
+
+/// Starts mipgen, then fails to schedule its first progress check.
+class FailingScheduleMipgenService extends NoScheduleMipgenService {
+  @override
+  Future<void> scheduleMipgenProgressCheck(
+    Session session,
+    Project project, {
+    Duration delay = const Duration(seconds: 10),
+  }) async {
+    throw StateError('scheduler unavailable');
+  }
+}
+
+/// A [FileService] that, while the finish path sizes the project, does what
+/// a user can do at the same moment: switches on a share link.
+class SharingWhileSizingFileService extends FileService {
+  SharingWhileSizingFileService(this.session, this.projectId);
+  final Session session;
+  final int projectId;
+
+  @override
+  Future<int> getDirSize(String dirPath) async {
+    final row = await Project.db.findById(session, projectId);
+    await Project.db.updateRow(
+      session,
+      row!..shareToken = 'shared-meanwhile',
+      columns: (t) => [t.shareToken],
+    );
+    return super.getDirSize(dirPath);
+  }
 }
 
 // One shared fake for the whole file. withServerpod group bodies run at
@@ -88,6 +140,42 @@ void main() {
         // The exon script is invoked with [geneFile, refPath].
         final call = fake.lastFor('exon-script')!;
         expect(call.arguments, ['${p.dir}/genes.txt', p.refPath]);
+      },
+      tags: ['unit'],
+    );
+
+    test(
+      '⚠️ a genome changed while the BED is being built does not get that BED',
+      () async {
+        final p = await prepare(genes: ['BRCA1']);
+        final other = await seedGenome(
+          session,
+          name: 'hs1',
+          refPath: '/data/hs1/refGene.txt',
+        );
+        // Somebody picks another genome while the exon script is running.
+        fake.stubRun(
+          'exon-script',
+          exitCode: 0,
+          stdout: 'chr17\t1\t2\tBRCA1\n' * 100,
+        );
+        fake.whileRunning = (executable) async {
+          if (executable != 'exon-script') return;
+          await sl<ProjectService>().setGenomeById(session, p.id, other.id!);
+        };
+        await expectLater(
+          () => mipgenService.createBedFile(session, p.id),
+          throwsA(
+            isA<ArgumentException>().having(
+              (e) => e.message,
+              'message',
+              contains('Create it again'),
+            ),
+          ),
+        );
+        final after = await Project.db.findById(session, p.id);
+        expect(after!.genome, other.id);
+        expect(after.bedFileCreated, isFalse);
       },
       tags: ['unit'],
     );
@@ -329,6 +417,221 @@ void main() {
           throwsA(isA<ArgumentException>()),
         );
         expect(mipgenStarts(), 0);
+      }, tags: ['unit']);
+
+      test('two starts at once run mipgen once', () async {
+        // ⚠️ A double click. Both requests read the row before either had
+        // written `active` (only written after the prepare, the process start
+        // and the pid lookup), so both started mipgen in the same folder.
+        final project = await seedRunnable('double');
+        fake.stubRun(
+          'pgrep',
+          exitCode: 0,
+          stdout: '777 mipgen -regions_to_scan /p/double/genes.bed\n',
+        );
+
+        Future<Object?> start() => NoScheduleMipgenService()
+            .generateMips(session, project.id!, false)
+            .then<Object?>((_) => null, onError: (Object e) => e);
+        final outcomes = await Future.wait([start(), start()]);
+
+        expect(mipgenStarts(), 1);
+        expect(outcomes.whereType<Object>(), hasLength(1));
+        expect(
+          outcomes.whereType<ArgumentException>().single.message,
+          'MIP generation is already running for this project.',
+        );
+        final reloaded = await Project.db.findById(session, project.id!);
+        expect(reloaded!.active, isTrue);
+      }, tags: ['unit']);
+
+      test('a failed start leaves no claim behind', () async {
+        final project = await seedRunnable('retry');
+        fake.startError = StateError('boom');
+        await expectLater(
+          NoScheduleMipgenService().generateMips(session, project.id!, false),
+          throwsA(isA<StateError>()),
+        );
+
+        fake.startError = null;
+        fake.stubRun(
+          'pgrep',
+          exitCode: 0,
+          stdout: '777 mipgen -regions_to_scan /p/retry/genes.bed\n',
+        );
+        await NoScheduleMipgenService().generateMips(
+          session,
+          project.id!,
+          false,
+        );
+        final reloaded = await Project.db.findById(session, project.id!);
+        expect(reloaded!.active, isTrue);
+        expect(reloaded.pid, 777);
+      }, tags: ['unit']);
+
+      test(
+        'a pid not visible yet is looked for again, not stored as 0',
+        () async {
+          // mipgen starts through /bin/sh; a lookup before the shell has exec'd
+          // it finds nothing. Storing 0 made the first poll call a healthy run
+          // failed, while mipgen went on running untracked.
+          final project = await seedRunnable('slowexec');
+          var looks = 0;
+          fake.runHandler = (executable, arguments) {
+            if (executable != 'pgrep') return null;
+            looks++;
+            return looks == 1
+                ? ProcessResult(0, 1, '', '')
+                : ProcessResult(
+                    0,
+                    0,
+                    '777 mipgen -regions_to_scan /p/slowexec/genes.bed\n',
+                    '',
+                  );
+          };
+
+          await NoScheduleMipgenService().generateMips(
+            session,
+            project.id!,
+            false,
+          );
+
+          final reloaded = await Project.db.findById(session, project.id!);
+          expect(reloaded!.pid, 777);
+          expect(reloaded.active, isTrue);
+          expect(looks, 2);
+        },
+        tags: ['unit'],
+      );
+
+      test(
+        'a start that cannot be tracked is stopped, not left active',
+        () async {
+          // mipgen started, then scheduling its poll failed. The project used to
+          // be stored `active` with nothing polling it, holding a slot for good.
+          final project = await seedRunnable('untracked');
+          fake.stubRun(
+            'pgrep',
+            exitCode: 0,
+            stdout: '777 mipgen -regions_to_scan /p/untracked/genes.bed\n',
+          );
+          fake.stubRun(
+            'ps',
+            exitCode: 0,
+            stdout: 'mipgen mipgen -regions_to_scan /p/untracked/genes.bed\n',
+          );
+
+          await expectLater(
+            FailingScheduleMipgenService().generateMips(
+              session,
+              project.id!,
+              false,
+            ),
+            throwsA(isA<StateError>()),
+          );
+
+          final reloaded = await Project.db.findById(session, project.id!);
+          expect(reloaded!.active, isFalse);
+          expect(reloaded.pid, 0);
+          expect(reloaded.error, contains('could not start'));
+          expect(
+            fake.runCalls.where(
+              (c) => c.executable == 'kill' && c.arguments.contains('777'),
+            ),
+            isNotEmpty,
+            reason: 'the run nothing would poll is stopped',
+          );
+        },
+        tags: ['unit'],
+      );
+
+      test(
+        'a queued start that cannot be tracked is not left active',
+        () async {
+          final project = await seedRunnable(
+            'untracked-q',
+            maxConcurrentRuns: 1,
+          );
+          project.queuedAt = DateTime.now().toUtc();
+          await Project.db.updateRow(session, project);
+          fake.stubRun(
+            'pgrep',
+            exitCode: 0,
+            stdout: '777 mipgen -regions_to_scan /p/untracked-q/genes.bed\n',
+          );
+
+          await FailingScheduleMipgenService().startNextQueued(session);
+
+          final reloaded = await Project.db.findById(session, project.id!);
+          expect(reloaded!.active, isFalse);
+          expect(reloaded.pid, 0);
+          expect(reloaded.queuedAt, isNull);
+          expect(reloaded.error, contains('could not start'));
+        },
+        tags: ['unit'],
+      );
+
+      test('a queue with nothing running starts when a project joins', () async {
+        // The run holding the only slot finished between this request's counts
+        // and its `queuedAt` write, and found nothing queued. Nothing would
+        // ever call startNextQueued again, so the queue waited for good.
+        final stalled = await seedRunnable('stalled', maxConcurrentRuns: 1);
+        stalled.queuedAt = DateTime.now().toUtc().subtract(
+          const Duration(minutes: 5),
+        );
+        await Project.db.updateRow(session, stalled);
+        final joining = await seedRunnable('joining', maxConcurrentRuns: 1);
+
+        await NoScheduleMipgenService().generateMips(
+          session,
+          joining.id!,
+          false,
+        );
+
+        expect(mipgenStarts(), 1);
+        final first = await Project.db.findById(session, stalled.id!);
+        expect(first!.active, isTrue, reason: 'first come, first served');
+        final second = await Project.db.findById(session, joining.id!);
+        expect(second!.queuedAt, isNotNull);
+      }, tags: ['unit']);
+
+      test('a restart polls active runs that lost their poll', () async {
+        final orphan = await seedRunnable('orphan');
+        final polled = await seedRunnable('polled');
+        for (final p in [orphan, polled]) {
+          await Project.db.updateRow(
+            session,
+            p
+              ..active = true
+              ..pid = 4242,
+          );
+        }
+        await FutureCallEntry.db.insertRow(
+          session,
+          FutureCallEntry(
+            name: MipgenService.progressCheckCallName,
+            serializedObject: SerializationManager.encode(polled.toJson()),
+            time: DateTime.now().toUtc().add(const Duration(hours: 1)),
+            serverId: 'test',
+          ),
+        );
+
+        final service = RecordingScheduleMipgenService();
+        await service.recoverRuns(session);
+
+        expect(service.scheduled, [orphan.id]);
+      }, tags: ['unit']);
+
+      test('a restart starts a queue left waiting', () async {
+        final project = await seedRunnable('left', maxConcurrentRuns: 1);
+        project.queuedAt = DateTime.now().toUtc();
+        await Project.db.updateRow(session, project);
+
+        await NoScheduleMipgenService().recoverRuns(session);
+
+        expect(mipgenStarts(), 1);
+        final reloaded = await Project.db.findById(session, project.id!);
+        expect(reloaded!.active, isTrue);
       }, tags: ['unit']);
 
       test('waits in the queue when every slot is taken', () async {
@@ -745,6 +1048,61 @@ void main() {
         isEmpty,
       );
     }, tags: ['unit']);
+
+    test('generateMips refuses an SNP set of another genome build', () async {
+      // The setter refuses this pairing now, but rows written before it did
+      // can still hold one — and a design masked with another build's variants
+      // looks perfectly normal.
+      final base = createTempDir('genmips');
+      await overrideSettingsDirs(
+        session,
+        projectDir: base.path,
+        mipgenExecutable: 'mipgen-exe',
+      );
+      final options = await seedOptions(session);
+      final hg38 = await seedGenome(
+        session,
+        name: 'hg38',
+        fastaPath: '/data/hg38.fa',
+      );
+      final hg19 = await seedGenome(
+        session,
+        name: 'hg19',
+        fastaPath: '/data/hg19.fa',
+      );
+      final snp = await seedSnp(
+        session,
+        name: 'hg19 panel',
+        genome: hg19.id,
+        vcfPath: '/data/snp/hg19.vcf.gz',
+        tbiPath: '/data/snp/hg19.vcf.gz.tbi',
+      );
+      final project = await seedProject(
+        session,
+        name: 'demo',
+        options: options.id!,
+        folderName: 'proj',
+        genome: hg38.id,
+        snp: snp.id,
+      );
+      Directory('${base.path}/proj').createSync(recursive: true);
+
+      await expectLater(
+        NoScheduleMipgenService().generateMips(session, project.id!, false),
+        throwsA(
+          isA<ArgumentException>().having(
+            (e) => e.message,
+            'message',
+            'The SNP set "hg19 panel" is for a different genome build. Pick '
+                'another one, or none, and try again.',
+          ),
+        ),
+      );
+      expect(
+        fake.startCalls.where((c) => c.executable == 'mipgen-exe'),
+        isEmpty,
+      );
+    }, tags: ['unit']);
   });
 
   withServerpod('MipgenService.mipgenIsFinished', (sessionBuilder, endpoints) {
@@ -948,6 +1306,97 @@ void main() {
         await ProjectService().getProject(session, p.id),
       );
 
+      expect(
+        File('${p.dir}/demo.$pickedMipsSuffix$ucscTrackSuffix').existsSync(),
+        isFalse,
+      );
+    }, tags: ['unit']);
+
+    test('a failing cleanup still finishes the run', () async {
+      // The byproduct cleanup ran in front of the `try`, so a project folder
+      // that had gone threw past the `finally`: `active` stayed true with
+      // nothing polling it, holding a run slot for good.
+      final p = await prepare(withProgress: false);
+      final project = await ProjectService().getProject(session, p.id);
+      await Project.db.updateRow(
+        session,
+        project..cleanup = true,
+        columns: (t) => [t.cleanup],
+      );
+      Directory(p.dir).deleteSync(recursive: true);
+
+      await mipgenService.mipgenIsFinished(session, project);
+
+      final reloaded = await ProjectService().getProject(session, p.id);
+      expect(reloaded.active, isFalse);
+      expect(reloaded.pid, 0);
+      expect(reloaded.error, isNotEmpty);
+      expect(reloaded.completedIn, isNotNull);
+    }, tags: ['unit']);
+
+    test('finishing keeps what the user changed meanwhile', () async {
+      // The finish path wrote back the whole row it had read before the
+      // cleanup, the size count and the checks, reverting a share link (or
+      // Keep longer, or the notification switch) set in the meantime.
+      final p = await prepare(withProgress: true);
+      sl.registerSingleton<FileService>(
+        SharingWhileSizingFileService(session, p.id),
+      );
+      addTearDown(() => sl.registerSingleton<FileService>(FileService()));
+
+      await mipgenService.mipgenIsFinished(
+        session,
+        await ProjectService().getProject(session, p.id),
+      );
+
+      final project = await ProjectService().getProject(session, p.id);
+      expect(project.active, isFalse);
+      expect(project.error, '');
+      expect(project.shareToken, 'shared-meanwhile');
+    }, tags: ['unit']);
+
+    test('a re-run that dies at once is not judged by the last run', () async {
+      // mipgen truncates its progress file only once it is past its own
+      // start-up checks. A run that died before that left the previous run's
+      // complete design in place, and the finish path read it: "complete",
+      // with the old MIPs, instead of mipgen's own complaint.
+      final p = await prepare(withProgress: true);
+      final base = Directory(p.dir).parent.path;
+      await overrideSettingsDirs(
+        session,
+        projectDir: base,
+        mipgenExecutable: 'mipgen-exe',
+      );
+      final options = await seedOptions(session);
+      final genome = await seedGenome(
+        session,
+        name: 'hg38',
+        fastaPath: '/data/hg38.fa',
+      );
+      final project = await ProjectService().getProject(session, p.id);
+      await Project.db.updateRow(
+        session,
+        project
+          ..active = false
+          ..pid = 0
+          ..options = options.id!
+          ..genome = genome.id,
+      );
+      File(
+        '${p.dir}/demo.$pickedMipsSuffix$ucscTrackSuffix',
+      ).writeAsStringSync('track name=old\n');
+      fake.startOutput = 'sh: 1: bwa: not found\n';
+
+      await NoScheduleMipgenService().generateMips(session, p.id, false);
+      await mipgenService.mipgenIsFinished(
+        session,
+        await ProjectService().getProject(session, p.id),
+      );
+
+      final reloaded = await ProjectService().getProject(session, p.id);
+      expect(reloaded.active, isFalse);
+      expect(reloaded.error, contains('bwa: not found'));
+      expect(File('${p.dir}/demo.$pickedMipsSuffix').existsSync(), isFalse);
       expect(
         File('${p.dir}/demo.$pickedMipsSuffix$ucscTrackSuffix').existsSync(),
         isFalse,
