@@ -23,11 +23,11 @@ import 'package:flumip_server/src/auth/oidc_discovery.dart';
 /// signature algorithms from this codebase.
 ///
 /// **The precondition is structural and must stay that way**: [parse] has
-/// exactly one caller, the `/auth/callback` route, acting on a response body it
-/// just received from [OidcClient.exchangeCode]. Never add an endpoint, route or
-/// service method that accepts an ID token from a client — an unsigned token is
-/// trivially forged, and this comment is the only thing standing between that
-/// and a full authentication bypass.
+/// exactly one caller, `AuthService` completing the `/auth/callback` route,
+/// acting on a response body it just received from [OidcClient.exchangeCode].
+/// Never add an endpoint, route or service method that accepts an ID token
+/// from a client — an unsigned token is trivially forged, and this comment is
+/// the only thing standing between that and a full authentication bypass.
 class IdTokenClaims {
   const IdTokenClaims({
     required this.issuer,

@@ -47,13 +47,12 @@ class MailService {
     // then surfaces here rather than in somebody's first genuine notification.
     // The SMTP settings are echoed back because confirming those is the whole
     // reason for sending it.
-    final site = settings.authPublicUrl.trim();
     final details = TestMailDetails(
       smtpServer: settings.smtpServer,
       smtpPort: settings.smtpPort,
       from: settings.smtpFrom,
       startTLS: settings.startTLS,
-      siteUrl: site.isEmpty ? null : site,
+      siteUrl: _siteUrl(settings),
     );
     await mailSender.send(
       settings: settings,
@@ -162,7 +161,6 @@ class MailService {
       );
     }
 
-    final site = settings.authPublicUrl.trim();
     return ProjectMailDetails(
       projectName: project.name,
       failed: failed,
@@ -172,9 +170,16 @@ class MailService {
       genomeName: genomeName,
       snpName: snpName,
       geneCount: project.genes?.length ?? 0,
-      // Empty is the default, and a link to nowhere is worse than no link.
-      siteUrl: site.isEmpty ? null : site,
+      siteUrl: _siteUrl(settings),
     );
+  }
+
+  /// The link back to this install, or null when `authPublicUrl` is unset.
+  ///
+  /// Empty is the default, and a link to nowhere is worse than no link.
+  static String? _siteUrl(Settings settings) {
+    final site = settings.authPublicUrl.trim();
+    return site.isEmpty ? null : site;
   }
 
   /// Resolves the email address to notify for [project]: its owner's.

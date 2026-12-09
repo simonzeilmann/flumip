@@ -25,10 +25,10 @@ import '../auth/auth_controller.dart';
 DateTime? deletionDate(Project project, AuthConfigSnapshot config) {
   final retention = config.projectRetention;
   if (retention == null || project.keptIndefinitely) return null;
-  if (project.expires == null) return null;
-  final floor = endOfDay(project.created.add(retention));
   final expires = project.expires?.toUtc();
-  return expires != null && expires.isAfter(floor) ? expires : floor;
+  if (expires == null) return null;
+  final floor = endOfDay(project.created.add(retention));
+  return expires.isAfter(floor) ? expires : floor;
 }
 
 /// The last day a project with [deadline] is kept: the day that ends at it.

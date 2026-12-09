@@ -185,6 +185,95 @@ class AuthService {
       );
     }
 
+    final flow = await _consumeFlow(session, state);
+
+    final now = DateTime.now().toUtc();
+    if (now.isAfter(flow.expires)) {
+      throw AuthFlowException(
+        'This sign-in took too long and has expired. Please start again.',
+      );
+    }
+
+    final tokens = await _exchangeCode(
+      session,
+      discovery: discovery,
+      config: config,
+      code: code,
+      flow: flow,
+    );
+    final claims = _validatedClaims(
+      session,
+      tokens.idToken,
+      config: config,
+      nonce: flow.nonce,
+      now: now,
+    );
+
+    final (:email, :displayName, :emailVerified) = await _signInIdentity(
+      session,
+      claims,
+      config: config,
+      discovery: discovery,
+      accessToken: tokens.accessToken,
+    );
+    _refuseUnacceptableEmail(
+      session,
+      email,
+      config: config,
+      emailVerified: emailVerified,
+    );
+
+    final departments = await _collectDepartments(
+      session,
+      claims,
+      email: email,
+      config: config,
+      discovery: discovery,
+      accessToken: tokens.accessToken,
+    );
+    final isAdmin = _grantsAdmin(
+      session,
+      email,
+      config: config,
+      emailVerified: emailVerified,
+    );
+
+    final user = await _upsertUser(
+      session,
+      issuer: claims.issuer,
+      subject: claims.subject,
+      email: email,
+      displayName: displayName,
+      departments: departments,
+      now: now,
+    );
+
+    final cookieValue = AuthTokens.newToken();
+    final authSession = await AuthSession.db.insertRow(
+      session,
+      AuthSession(
+        userId: user.id!,
+        cookieHash: AuthTokens.sha256Hex(cookieValue),
+        email: email,
+        isAdmin: isAdmin,
+        // Null rather than an empty list, matching FlumipUser: "not collected"
+        // and "collected, and they are in nothing" are different facts, and
+        // only the first should look like the feature being off.
+        departments: _storedDepartments(departments),
+        expires: now.add(sessionLifetime),
+      ),
+    );
+
+    session.log(
+      'Signed in $email (admin: ${authSession.isAdmin}) via ${claims.issuer}',
+      level: LogLevel.info,
+    );
+    return CompletedSignIn(cookieValue: cookieValue, session: authSession);
+  }
+
+  /// Deletes the flow [state] names and returns it, so it can be redeemed
+  /// once. The expiry is the caller's to check.
+  Future<AuthFlow> _consumeFlow(Session session, String state) async {
     // Consume it whether or not the rest succeeds.
     //
     // ⚠️ One `DELETE … RETURNING` rather than find-then-delete: of two copies of
@@ -202,18 +291,20 @@ class AuthService {
         'server. Please start again.',
       );
     }
-    final flow = consumed.single;
+    return consumed.single;
+  }
 
-    final now = DateTime.now().toUtc();
-    if (now.isAfter(flow.expires)) {
-      throw AuthFlowException(
-        'This sign-in took too long and has expired. Please start again.',
-      );
-    }
-
-    final TokenResponse tokens;
+  /// [OidcClient.exchangeCode] for [flow], with any failure logged and turned
+  /// into an [AuthFlowException] that points at the redirect URI.
+  Future<TokenResponse> _exchangeCode(
+    Session session, {
+    required OidcDiscovery discovery,
+    required AuthConfig config,
+    required String code,
+    required AuthFlow flow,
+  }) async {
     try {
-      tokens = await _oidc.exchangeCode(
+      return await _oidc.exchangeCode(
         discovery: discovery,
         config: config,
         code: code,
@@ -235,22 +326,34 @@ class AuthService {
         cause: e,
       );
     }
+  }
 
-    // The only call to IdTokenClaims.parse. See the comment on that class: the
-    // signature is deliberately not verified, which is only sound because the
-    // token came straight from the token endpoint over TLS just now. Do not move
-    // this call anywhere a client can reach.
-    final IdTokenClaims claims;
+  /// The claims of [idToken], checked against the issuer, the client and the
+  /// flow's [nonce].
+  ///
+  /// Holds the only call to IdTokenClaims.parse. See the comment on that class:
+  /// the signature is deliberately not verified, which is only sound because
+  /// [idToken] came straight from the token endpoint over TLS just now —
+  /// [completeCallback] passes the response of [_exchangeCode] and nothing
+  /// else. Do not call this from anywhere a client can reach.
+  IdTokenClaims _validatedClaims(
+    Session session,
+    String idToken, {
+    required AuthConfig config,
+    required String nonce,
+    required DateTime now,
+  }) {
     try {
-      claims = IdTokenClaims.parse(tokens.idToken);
+      final claims = IdTokenClaims.parse(idToken);
       claims.validate(
         // Stored without its trailing slash; `validate` compares both sides
         // that way, so a provider whose `iss` ends in `/` is accepted.
         issuer: config.issuer,
         clientId: config.clientId,
-        nonce: flow.nonce,
+        nonce: nonce,
         now: now,
       );
+      return claims;
     } catch (e) {
       session.log('The ID token was rejected: $e', level: LogLevel.error);
       throw AuthFlowException(
@@ -258,7 +361,21 @@ class AuthService {
         cause: e,
       );
     }
+  }
 
+  /// The lower-cased email, the display name and what the provider said about
+  /// verifying the address, from the ID token and, where it is silent, from
+  /// userinfo.
+  ///
+  /// Throws [AuthFlowException] when neither names an address.
+  Future<({String email, String displayName, bool? emailVerified})>
+  _signInIdentity(
+    Session session,
+    IdTokenClaims claims, {
+    required AuthConfig config,
+    required OidcDiscovery discovery,
+    required String? accessToken,
+  }) async {
     var email = claims.email ?? '';
     var displayName = claims.name ?? '';
     // Travels with the address it describes: an address read from userinfo is
@@ -268,7 +385,7 @@ class AuthService {
     if (email.isEmpty) {
       // Not every provider puts email in the ID token even when the scope was
       // granted, so fall back to userinfo before giving up.
-      final info = await _fetchUserinfo(session, discovery, tokens.accessToken);
+      final info = await _fetchUserinfo(session, discovery, accessToken);
       email = (info?['email'] as String?)?.trim() ?? '';
       emailVerified = booleanClaim(info?['email_verified']);
       displayName = displayName.isNotEmpty
@@ -293,13 +410,28 @@ class AuthService {
     if (emailVerified == null &&
         config.adminRequiresVerifiedEmail &&
         config.isAdminEmail(email)) {
-      final info = await _fetchUserinfo(session, discovery, tokens.accessToken);
+      final info = await _fetchUserinfo(session, discovery, accessToken);
       final infoEmail = (info?['email'] as String?)?.trim().toLowerCase();
       if (infoEmail == email) {
         emailVerified = booleanClaim(info?['email_verified']);
       }
     }
 
+    return (
+      email: email,
+      displayName: displayName,
+      emailVerified: emailVerified,
+    );
+  }
+
+  /// Throws [AuthFlowException] unless [email] may sign in: the provider must
+  /// not call it unverified, and it must be in the allowed domains.
+  void _refuseUnacceptableEmail(
+    Session session,
+    String email, {
+    required AuthConfig config,
+    required bool? emailVerified,
+  }) {
     // ⚠️ OpenID Connect Core §5.7: `email` is not guaranteed unique and is not
     // guaranteed verified. Identity here is keyed on `iss` + `sub`, which is
     // correct — but **authorization** is keyed on the address: the domain
@@ -312,7 +444,7 @@ class AuthService {
     // optional, plenty of providers omit it entirely, and refusing those would
     // lock out installs that are working today. Absent means "the provider did
     // not say", and is logged so that it is at least visible. It does **not**
-    // earn the admin scope, though: see `isAdmin` below.
+    // earn the admin scope, though: see [_grantsAdmin].
     if (emailVerified == false) {
       session.log(
         'Refused sign-in for $email: the identity provider reports the address '
@@ -344,34 +476,53 @@ class AuthService {
         'The account $email is not allowed to use this FLUMIP server.',
       );
     }
+  }
 
-    // Groups come from the ID token when the provider puts them there, and from
-    // userinfo when it does not — the same split as `email`, and for the same
-    // reason: which of the two carries a claim is a per-provider decision.
-    // Skipped entirely when no claim is configured, which is the default.
-    var departments = const <String>[];
-    if (config.usesDepartments) {
-      departments = claimValues(claims.payload, config.departmentClaim);
-      if (departments.isEmpty) {
-        final info = await _fetchUserinfo(
-          session,
-          discovery,
-          tokens.accessToken,
-        );
-        departments = claimValues(info, config.departmentClaim);
-      }
-      if (departments.isEmpty) {
-        session.log(
-          'No "${config.departmentClaim}" claim for $email, in the ID token or '
-          'at userinfo. Projects with a department will not be visible to them '
-          'through it.',
-          level: LogLevel.warning,
-        );
-      }
+  /// The groups [email] is in, or an empty list when this install collects
+  /// none.
+  ///
+  /// Groups come from the ID token when the provider puts them there, and from
+  /// userinfo when it does not — the same split as `email`, and for the same
+  /// reason: which of the two carries a claim is a per-provider decision.
+  /// Skipped entirely when no claim is configured, which is the default.
+  Future<List<String>> _collectDepartments(
+    Session session,
+    IdTokenClaims claims, {
+    required String email,
+    required AuthConfig config,
+    required OidcDiscovery discovery,
+    required String? accessToken,
+  }) async {
+    if (!config.usesDepartments) return const <String>[];
+
+    var departments = claimValues(claims.payload, config.departmentClaim);
+    if (departments.isEmpty) {
+      final info = await _fetchUserinfo(session, discovery, accessToken);
+      departments = claimValues(info, config.departmentClaim);
     }
+    if (departments.isEmpty) {
+      session.log(
+        'No "${config.departmentClaim}" claim for $email, in the ID token or '
+        'at userinfo. Projects with a department will not be visible to them '
+        'through it.',
+        level: LogLevel.warning,
+      );
+    }
+    return departments;
+  }
 
-    // ⚠️ The admin scope needs a *verified* address — absent is not enough,
-    // unlike the sign-in itself above. See `AuthConfig.grantsAdmin`.
+  /// Whether a sign-in as [email] gets the admin scope, logging an address on
+  /// the admin list that is refused it.
+  ///
+  /// ⚠️ The admin scope needs a *verified* address — absent is not enough,
+  /// unlike the sign-in itself (see [_refuseUnacceptableEmail]). See
+  /// `AuthConfig.grantsAdmin`.
+  bool _grantsAdmin(
+    Session session,
+    String email, {
+    required AuthConfig config,
+    required bool? emailVerified,
+  }) {
     final isAdmin = config.grantsAdmin(email, emailVerified: emailVerified);
     if (!isAdmin && config.isAdminEmail(email)) {
       session.log(
@@ -383,38 +534,7 @@ class AuthService {
         level: LogLevel.warning,
       );
     }
-
-    final user = await _upsertUser(
-      session,
-      issuer: claims.issuer,
-      subject: claims.subject,
-      email: email,
-      displayName: displayName,
-      departments: departments,
-      now: now,
-    );
-
-    final cookieValue = AuthTokens.newToken();
-    final authSession = await AuthSession.db.insertRow(
-      session,
-      AuthSession(
-        userId: user.id!,
-        cookieHash: AuthTokens.sha256Hex(cookieValue),
-        email: email,
-        isAdmin: isAdmin,
-        // Null rather than an empty list, matching FlumipUser: "not collected"
-        // and "collected, and they are in nothing" are different facts, and
-        // only the first should look like the feature being off.
-        departments: departments.isEmpty ? null : departments,
-        expires: now.add(sessionLifetime),
-      ),
-    );
-
-    session.log(
-      'Signed in $email (admin: ${authSession.isAdmin}) via ${claims.issuer}',
-      level: LogLevel.info,
-    );
-    return CompletedSignIn(cookieValue: cookieValue, session: authSession);
+    return isAdmin;
   }
 
   /// Mints a short-lived API bearer for the holder of [cookieValue].
@@ -425,7 +545,7 @@ class AuthService {
     Session session,
     String cookieValue,
   ) async {
-    final authSession = await _sessionForCookie(session, cookieValue);
+    final authSession = await sessionForCookie(session, cookieValue);
     if (authSession == null) return null;
 
     final now = DateTime.now().toUtc();
@@ -434,7 +554,7 @@ class AuthService {
     if (authSession.isGuest) {
       // A guest exists only because this is a public instance. Once it is not,
       // their cookie must stop working — on an install that requires sign-in it
-      // would otherwise get straight past the gate. `_sessionForCookie` already
+      // would otherwise get straight past the gate. `sessionForCookie` already
       // refuses it; repeated here because this is the check that matters most.
       if (!_runtime.config.publicMode) return null;
 
@@ -504,7 +624,7 @@ class AuthService {
 
     final existing = cookieValue == null
         ? null
-        : await _sessionForCookie(session, cookieValue);
+        : await sessionForCookie(session, cookieValue);
     if (existing != null && !existing.isGuest) {
       return CompletedSignIn(cookieValue: cookieValue!, session: existing);
     }
@@ -734,10 +854,7 @@ class AuthService {
   /// receive the cookie, but are not endpoints and therefore have no
   /// `session.authenticated` to read. `/download/...` uses it to work out who is
   /// asking before deciding whether they may have the file.
-  Future<AuthSession?> sessionForCookie(Session session, String cookieValue) =>
-      _sessionForCookie(session, cookieValue);
-
-  Future<AuthSession?> _sessionForCookie(
+  Future<AuthSession?> sessionForCookie(
     Session session,
     String cookieValue,
   ) async {
@@ -819,7 +936,7 @@ class AuthService {
           subject: subject,
           issuer: issuer,
           displayName: displayName,
-          departments: departments.isEmpty ? null : departments,
+          departments: _storedDepartments(departments),
           created: now,
           lastLogin: now,
         ),
@@ -843,10 +960,16 @@ class AuthService {
       // Null rather than an empty list when the feature is off, so "not
       // collected" stays distinguishable from "collected, and they are in
       // nothing".
-      ..departments = departments.isEmpty ? null : departments;
+      ..departments = _storedDepartments(departments);
     if (displayName.isNotEmpty) existing.displayName = displayName;
     return FlumipUser.db.updateRow(session, existing);
   }
 
   static DateTime _earliest(DateTime a, DateTime b) => a.isBefore(b) ? a : b;
+
+  /// [departments] as `flumip_user` and `auth_session` store them: null rather
+  /// than an empty list, so that "not collected" stays distinguishable from
+  /// "collected, and they are in nothing".
+  static List<String>? _storedDepartments(List<String> departments) =>
+      departments.isEmpty ? null : departments;
 }

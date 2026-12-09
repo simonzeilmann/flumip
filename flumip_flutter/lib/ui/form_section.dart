@@ -42,12 +42,7 @@ class FormSection extends StatelessWidget {
             Text(title, style: context.text.titleMedium),
             if (description != null) ...[
               const SizedBox(height: 4),
-              Text(
-                description!,
-                style: context.text.bodySmall?.copyWith(
-                  color: context.colours.onSurfaceVariant,
-                ),
-              ),
+              Text(description!, style: context.mutedSmall),
             ],
             const SizedBox(height: 16),
             ...children

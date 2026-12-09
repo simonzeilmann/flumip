@@ -1,4 +1,3 @@
-import 'package:serverpod/protocol.dart';
 import 'package:serverpod/server.dart';
 
 import '../services/auth_service.dart';
@@ -6,6 +5,7 @@ import '../services/authorization_service.dart';
 import '../services/project_service.dart';
 import '../services/settings_service.dart';
 import '../generated/protocol.dart';
+import 'endpoint_logging.dart';
 import 'flumip_endpoint.dart';
 
 /// Endpoint for handling project-related operations.
@@ -24,24 +24,12 @@ class ProjectEndpoint extends FlumipEndpoint {
     String name,
     ProjectOptions options, [
     String? description,
-  ]) async {
-    session.log("Creating project with name: $name", level: LogLevel.info);
-    try {
-      return await projectService.createProject(
-        session,
-        name,
-        options,
-        description,
-      );
-    } catch (e) {
-      session.log(
-        "Error creating project with name: $name",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+  ]) => logFailures(
+    session,
+    start: "Creating project with name: $name",
+    failure: "Error creating project with name: $name",
+    () => projectService.createProject(session, name, options, description),
+  );
 
   /// Creates a project with its genome, SNP set and genes already chosen.
   ///
@@ -56,41 +44,26 @@ class ProjectEndpoint extends FlumipEndpoint {
   Future<Project> createConfiguredProject(
     Session session,
     ProjectDraftDto draft,
-  ) async {
-    session.log(
-      "Creating configured project with name: ${draft.name}",
-      level: LogLevel.info,
-    );
-    try {
-      return await projectService.createConfiguredProject(session, draft);
-    } catch (e) {
-      session.log(
-        "Error creating configured project with name: ${draft.name}",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+  ) => logFailures(
+    session,
+    start: "Creating configured project with name: ${draft.name}",
+    failure: "Error creating configured project with name: ${draft.name}",
+    () => projectService.createConfiguredProject(session, draft),
+  );
 
   /// Deletes a project by ID.
   ///
   /// \param session The current session.
   /// \param id The ID of the project to delete.
-  Future<void> deleteProject(Session session, int id) async {
-    session.log("Deleting project with ID: $id", level: LogLevel.info);
-    try {
+  Future<void> deleteProject(Session session, int id) => logFailures(
+    session,
+    start: "Deleting project with ID: $id",
+    failure: "Error deleting project with ID: $id",
+    () async {
       await requireProject(session, id);
-      return await projectService.deleteProject(session, id);
-    } catch (e) {
-      session.log(
-        "Error deleting project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+      return projectService.deleteProject(session, id);
+    },
+  );
 
   /// Pushes the project's automatic deletion back, up to the server's maximum.
   ///
@@ -99,20 +72,15 @@ class ProjectEndpoint extends FlumipEndpoint {
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
-  Future<Project> extendProject(Session session, int id) async {
-    session.log("Extending project with ID: $id", level: LogLevel.info);
-    try {
+  Future<Project> extendProject(Session session, int id) => logFailures(
+    session,
+    start: "Extending project with ID: $id",
+    failure: "Error extending project with ID: $id",
+    () async {
       await requireProject(session, id);
-      return await projectService.extendProject(session, id);
-    } catch (e) {
-      session.log(
-        "Error extending project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+      return projectService.extendProject(session, id);
+    },
+  );
 
   /// Exempts a project from automatic deletion, or puts it back under it with a
   /// fresh retention window.
@@ -125,23 +93,15 @@ class ProjectEndpoint extends FlumipEndpoint {
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param kept Whether the project is kept indefinitely.
-  Future<Project> setKeptIndefinitely(
-    Session session,
-    int id,
-    bool kept,
-  ) async {
-    try {
-      await authz.requireAdmin(session);
-      return await projectService.setKeptIndefinitely(session, id, kept);
-    } catch (e) {
-      session.log(
-        "Error setting keep-indefinitely on project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<Project> setKeptIndefinitely(Session session, int id, bool kept) =>
+      logFailures(
+        session,
+        failure: "Error setting keep-indefinitely on project with ID: $id",
+        () async {
+          await authz.requireAdmin(session);
+          return projectService.setKeptIndefinitely(session, id, kept);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// The token for this project's share link, minted on first request.
   ///
@@ -150,19 +110,14 @@ class ProjectEndpoint extends FlumipEndpoint {
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
-  Future<String> getShareToken(Session session, int id) async {
-    try {
+  Future<String> getShareToken(Session session, int id) => logFailures(
+    session,
+    failure: "Error getting the share link of project with ID: $id",
+    () async {
       await requireProject(session, id);
-      return await projectService.ensureShareToken(session, id);
-    } catch (e) {
-      session.log(
-        "Error getting the share link of project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+      return projectService.ensureShareToken(session, id);
+    },
+  );
 
   /// Withdraws the project's share link and returns the new token.
   ///
@@ -170,19 +125,14 @@ class ProjectEndpoint extends FlumipEndpoint {
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
-  Future<String> resetShareToken(Session session, int id) async {
-    try {
+  Future<String> resetShareToken(Session session, int id) => logFailures(
+    session,
+    failure: "Error resetting the share link of project with ID: $id",
+    () async {
       await requireProject(session, id);
-      return await projectService.resetShareToken(session, id);
-    } catch (e) {
-      session.log(
-        "Error resetting the share link of project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+      return projectService.resetShareToken(session, id);
+    },
+  );
 
   /// Opens a project from its share link and adds it to the caller's list.
   ///
@@ -193,184 +143,130 @@ class ProjectEndpoint extends FlumipEndpoint {
   ///
   /// \param session The current session.
   /// \param token The token from the link.
-  Future<Project> redeemShareToken(Session session, String token) async {
-    try {
-      final who = await authz.principal(session);
-      return await projectService.redeemShareToken(
+  Future<Project> redeemShareToken(Session session, String token) =>
+      logFailures(
         session,
-        token.trim(),
-        authz.isEnforcing ? who.userId : null,
+        failure: "Error opening a project from its share link",
+        isRefusal: (e) => e is FlumipFileNotFoundException,
+        () async {
+          final who = await authz.principal(session);
+          return await projectService.redeemShareToken(
+            session,
+            token.trim(),
+            authz.isEnforcing ? who.userId : null,
+          );
+        },
       );
-    } on FlumipFileNotFoundException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error opening a project from its share link",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
 
   /// Retrieves all projects.
   ///
   /// \param session The current session.
   /// \returns A list of [Project] objects.
-  Future<List<Project>> getProjects(Session session) async {
-    session.log("Retrieving all projects", level: LogLevel.info);
-    try {
-      // Filtered, not all of them. Foreign projects are dropped here rather than
-      // refused on open, so a user simply never sees work that is not theirs and
-      // ProjectAccessDeniedException stays a thing only a hand-built request can hit.
-      return await authz.visibleProjects(session);
-    } catch (e) {
-      session.log(
-        "Error retrieving all projects",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+  Future<List<Project>> getProjects(Session session) => logFailures(
+    session,
+    start: "Retrieving all projects",
+    failure: "Error retrieving all projects",
+    // Filtered, not all of them. Foreign projects are dropped here rather than
+    // refused on open, so a user simply never sees work that is not theirs and
+    // ProjectAccessDeniedException stays a thing only a hand-built request can hit.
+    () => authz.visibleProjects(session),
+  );
 
   /// Retrieves a project by ID.
   ///
   /// \param session The current session.
   /// \param id The ID of the project to retrieve.
   /// \returns The retrieved [Project] object.
-  Future<Project> getProject(Session session, int id) async {
-    session.log("Retrieving project with ID: $id", level: LogLevel.info);
-    try {
+  Future<Project> getProject(Session session, int id) => logFailures(
+    session,
+    start: "Retrieving project with ID: $id",
+    failure: "Error retrieving project with ID: $id",
+    () async {
       await requireProject(session, id);
-      return await projectService.getProject(session, id);
-    } catch (e) {
-      session.log(
-        "Error retrieving project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+      return projectService.getProject(session, id);
+    },
+  );
 
   /// Adds a gene to a project.
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param gene The gene to add.
-  Future<void> addGeneToProject(Session session, int id, String gene) async {
-    session.log("Adding gene to project with ID: $id", level: LogLevel.info);
-    try {
-      await requireProject(session, id);
-      return await projectService.addGeneToProject(session, id, gene);
-    } catch (e) {
-      session.log(
-        "Error adding gene to project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<void> addGeneToProject(Session session, int id, String gene) =>
+      logFailures(
+        session,
+        start: "Adding gene to project with ID: $id",
+        failure: "Error adding gene to project with ID: $id",
+        () async {
+          await requireProject(session, id);
+          return projectService.addGeneToProject(session, id, gene);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Removes a gene from a project.
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param gene The gene to remove.
-  Future<void> removeGeneFromProject(
-    Session session,
-    int id,
-    String gene,
-  ) async {
-    session.log(
-      "Removing gene from project with ID: $id",
-      level: LogLevel.info,
-    );
-    try {
-      await requireProject(session, id);
-      return await projectService.removeGeneFromProject(session, id, gene);
-    } catch (e) {
-      session.log(
-        "Error removing gene from project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<void> removeGeneFromProject(Session session, int id, String gene) =>
+      logFailures(
+        session,
+        start: "Removing gene from project with ID: $id",
+        failure: "Error removing gene from project with ID: $id",
+        () async {
+          await requireProject(session, id);
+          return projectService.removeGeneFromProject(session, id, gene);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Adds multiple genes to a project.
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param genes The list of genes to add.
-  Future<void> addGenesToProject(
-    Session session,
-    int id,
-    List<String> genes,
-  ) async {
-    session.log("Adding genes to project with ID: $id", level: LogLevel.info);
-    try {
-      await requireProject(session, id);
-      return await projectService.addGenesToProject(session, id, genes);
-    } catch (e) {
-      session.log(
-        "Error adding genes to project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<void> addGenesToProject(Session session, int id, List<String> genes) =>
+      logFailures(
+        session,
+        start: "Adding genes to project with ID: $id",
+        failure: "Error adding genes to project with ID: $id",
+        () async {
+          await requireProject(session, id);
+          return projectService.addGenesToProject(session, id, genes);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Sets the genome for a project by its ID.
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param genomeId The ID of the genome to set.
-  Future<void> setGeneById(Session session, int id, int genomeId) async {
-    session.log("Setting gene to project with ID: $id", level: LogLevel.info);
-    try {
-      await requireProject(session, id);
-      return await projectService.setGenomeById(session, id, genomeId);
-    } catch (e) {
-      session.log(
-        "Error setting gene to project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<void> setGeneById(Session session, int id, int genomeId) =>
+      logFailures(
+        session,
+        start: "Setting gene to project with ID: $id",
+        failure: "Error setting gene to project with ID: $id",
+        () async {
+          await requireProject(session, id);
+          return projectService.setGenomeById(session, id, genomeId);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Turns the finish notification on or off for a project.
   ///
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param enabled Whether to email the project's owner when generation ends.
-  Future<void> setEmailNotification(
-    Session session,
-    int id,
-    bool enabled,
-  ) async {
-    session.log(
-      "Setting email notification to $enabled for project with ID: $id",
-      level: LogLevel.info,
-    );
-    try {
-      await requireProject(session, id);
-      return await projectService.setEmailNotification(session, id, enabled);
-    } catch (e) {
-      session.log(
-        "Error setting email notification for project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<void> setEmailNotification(Session session, int id, bool enabled) =>
+      logFailures(
+        session,
+        start:
+            "Setting email notification to $enabled for project with ID: $id",
+        failure: "Error setting email notification for project with ID: $id",
+        () async {
+          await requireProject(session, id);
+          return projectService.setEmailNotification(session, id, enabled);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Hands a project to a different owner, or to nobody.
   ///
@@ -384,23 +280,16 @@ class ProjectEndpoint extends FlumipEndpoint {
   /// \param session The current session.
   /// \param id The ID of the project.
   /// \param ownerId The `flumip_user` id of the new owner, or null for unowned.
-  Future<void> setProjectOwner(Session session, int id, int? ownerId) async {
-    session.log(
-      "Setting owner of project $id to ${ownerId ?? 'nobody'}",
-      level: LogLevel.info,
-    );
-    try {
-      await authz.requireAdmin(session);
-      return await projectService.setOwner(session, id, ownerId);
-    } catch (e) {
-      session.log(
-        "Error setting owner of project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<void> setProjectOwner(Session session, int id, int? ownerId) =>
+      logFailures(
+        session,
+        start: "Setting owner of project $id to ${ownerId ?? 'nobody'}",
+        failure: "Error setting owner of project with ID: $id",
+        () async {
+          await authz.requireAdmin(session);
+          return projectService.setOwner(session, id, ownerId);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Every user a project can be handed to.
   ///
@@ -409,8 +298,10 @@ class ProjectEndpoint extends FlumipEndpoint {
   /// business enumerating everyone with an account.
   ///
   /// \param session The current session.
-  Future<List<FlumipUserDto>> assignableOwners(Session session) async {
-    try {
+  Future<List<FlumipUserDto>> assignableOwners(Session session) => logFailures(
+    session,
+    failure: "Error listing assignable owners",
+    () async {
       await authz.requireAdmin(session);
       final users = await projectService.assignableOwners(session);
       return users
@@ -423,15 +314,8 @@ class ProjectEndpoint extends FlumipEndpoint {
             ),
           )
           .toList();
-    } catch (e) {
-      session.log(
-        "Error listing assignable owners",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Moves a project into a department, or out of every department with null.
   ///
@@ -448,27 +332,17 @@ class ProjectEndpoint extends FlumipEndpoint {
     Session session,
     int id,
     String? department,
-  ) async {
-    session.log(
-      "Setting department of project $id to ${department ?? 'none'}",
-      level: LogLevel.info,
-    );
-    try {
+  ) => logFailures(
+    session,
+    start: "Setting department of project $id to ${department ?? 'none'}",
+    failure: "Error setting department of project with ID: $id",
+    isRefusal: (e) =>
+        e is ArgumentException || e is ProjectAccessDeniedException,
+    () async {
       await requireProject(session, id);
       return await projectService.setDepartment(session, id, department);
-    } on ArgumentException {
-      rethrow;
-    } on ProjectAccessDeniedException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error setting department of project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// The departments the caller may put a project into.
   ///
@@ -485,18 +359,11 @@ class ProjectEndpoint extends FlumipEndpoint {
   /// groups the provider put in their own token.
   ///
   /// \param session The current session.
-  Future<List<String>> assignableDepartments(Session session) async {
-    try {
-      return await projectService.assignableDepartments(session);
-    } catch (e) {
-      session.log(
-        "Error listing assignable departments",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+  Future<List<String>> assignableDepartments(Session session) => logFailures(
+    session,
+    failure: "Error listing assignable departments",
+    () => projectService.assignableDepartments(session),
+  );
 
   /// Whether an administrator has switched mail on for this install.
   ///
@@ -522,18 +389,13 @@ class ProjectEndpoint extends FlumipEndpoint {
   /// \param snpId The ID of the SNP to set, or null for no SNP masking. Clearing
   ///   became necessary once an SNP set could be deleted or fail to import, which
   ///   can leave a project pointing at one it can no longer use.
-  Future<void> setSnpById(Session session, int id, int? snpId) async {
-    session.log("Setting snp to project with ID: $id", level: LogLevel.info);
-    try {
+  Future<void> setSnpById(Session session, int id, int? snpId) => logFailures(
+    session,
+    start: "Setting snp to project with ID: $id",
+    failure: "Error setting snp to project with ID: $id",
+    () async {
       await requireProject(session, id);
-      return await projectService.setSnpById(session, id, snpId);
-    } catch (e) {
-      session.log(
-        "Error setting snp to project with ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+      return projectService.setSnpById(session, id, snpId);
+    },
+  );
 }

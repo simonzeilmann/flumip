@@ -186,8 +186,7 @@ class ProjectTileController extends ChangeNotifier {
     if (_expanded) {
       await refresh();
     } else {
-      _timer?.cancel();
-      _timer = null;
+      _stopPolling();
     }
   }
 
@@ -242,10 +241,7 @@ class ProjectTileController extends ChangeNotifier {
       // expanded. A project that has been *deleted* is the same situation: it is
       // not coming back, so stop asking rather than reporting the same failure
       // six times a minute.
-      if (isAccessDenied(e) || _isGone(e)) {
-        _timer?.cancel();
-        _timer = null;
-      }
+      if (isAccessDenied(e) || _isGone(e)) _stopPolling();
       // A deleted project needs no error at all — the row is on its way out.
       if (_isGone(e)) return;
       _showError(
@@ -307,8 +303,7 @@ class ProjectTileController extends ChangeNotifier {
   /// `Timer.periodic(10s)` per tile in the list, so a hundred projects meant a
   /// hundred timers waking up to find the tile collapsed and do nothing.
   void _rearm() {
-    _timer?.cancel();
-    _timer = null;
+    _stopPolling();
     if (_disposed || !_expanded) return;
 
     final running = ProjectState.of(_project).isRunning;
@@ -319,6 +314,11 @@ class ProjectTileController extends ChangeNotifier {
         refresh();
       },
     );
+  }
+
+  void _stopPolling() {
+    _timer?.cancel();
+    _timer = null;
   }
 
   // ------------------------------------------------------------- actions ---

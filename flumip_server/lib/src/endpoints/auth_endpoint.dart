@@ -66,7 +66,7 @@ class AuthEndpoint extends Endpoint {
     return AuthUserDto(
       email: authenticated.userIdentifier,
       displayName: user?.displayName ?? '',
-      isAdmin: authenticated.scopes.contains(adminScope),
+      isAdmin: isAdminSession(session),
     );
   }
 

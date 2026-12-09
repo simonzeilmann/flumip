@@ -93,8 +93,7 @@ class AuthController extends ChangeNotifier {
   AuthState _state = AuthState.unknown;
   AuthState get state => _state;
 
-  String _buttonLabel = 'Sign in with SSO';
-  String get buttonLabel => _buttonLabel;
+  String get buttonLabel => _config.buttonLabel;
 
   AuthConfigSnapshot _config = const AuthConfigSnapshot(
     enabled: false,
@@ -135,7 +134,6 @@ class AuthController extends ChangeNotifier {
     try {
       final config = await _fetchConfig();
       _config = config;
-      _buttonLabel = config.buttonLabel;
 
       if (!config.enabled && !config.publicMode) {
         // ⚠️ "Not enabled" means "nobody can start a sign-in right now", not
@@ -259,7 +257,6 @@ class AuthController extends ChangeNotifier {
     // Best effort — the answer from bootstrap stands if this fails.
     try {
       _config = await _fetchConfig();
-      _buttonLabel = _config.buttonLabel;
     } catch (_) {}
     _set(_signedOutState);
   }
@@ -383,9 +380,7 @@ Future<SessionTokenResponse> acceptAsGuest(String siteUrl) async {
           'Unexpected status ${response.statusCode} from /auth/guest',
     );
   }
-  return SessionTokenResponse.fromJson(
-    jsonDecode(response.body) as Map<String, dynamic>,
-  );
+  return _sessionFrom(response.body);
 }
 
 /// `POST /auth/logout`: ends this browser's session and clears its cookie.
@@ -402,6 +397,9 @@ Future<void> logOutOfSite(String siteUrl) async {
     );
   }
 }
+
+SessionTokenResponse _sessionFrom(String body) =>
+    SessionTokenResponse.fromJson(jsonDecode(body) as Map<String, dynamic>);
 
 String? _serverError(String body) {
   try {
@@ -433,7 +431,5 @@ Future<SessionTokenResponse?> fetchSessionToken(String siteUrl) async {
       'Unexpected status ${response.statusCode} from /auth/session',
     );
   }
-  return SessionTokenResponse.fromJson(
-    jsonDecode(response.body) as Map<String, dynamic>,
-  );
+  return _sessionFrom(response.body);
 }

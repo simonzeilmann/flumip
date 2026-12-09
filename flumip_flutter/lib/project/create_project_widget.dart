@@ -12,6 +12,7 @@ import 'genome_picker_dialog.dart';
 import 'new_project_controller.dart';
 import 'project_inputs.dart';
 import 'project_options_fields.dart';
+import 'project_run_panel.dart';
 
 /// The create-project form: everything a project needs, on one page.
 ///
@@ -308,26 +309,16 @@ class _CreateProjectWidgetState extends State<CreateProjectWidget> {
     title: 'Run',
     description: 'How the run behaves when it is started.',
     children: [
-      SwitchListTile(
+      DeleteIntermediateFilesSwitch(
         value: _controller.deleteExcessFiles,
-        title: const Text('Delete intermediate files'),
-        subtitle: const Text(
-          'Saves a lot of disk space. Turn off to keep them for debugging.',
-        ),
-        contentPadding: EdgeInsets.zero,
         onChanged: _controller.setDeleteExcessFiles,
       ),
       if (widget.notificationsAvailable)
-        SwitchListTile(
-          value: widget.willHaveOwner && _controller.emailNotification,
-          title: const Text('Email me when it finishes'),
-          subtitle: widget.willHaveOwner
-              ? null
-              : const Text('This project will have no owner to notify.'),
-          contentPadding: EdgeInsets.zero,
-          onChanged: widget.willHaveOwner
-              ? _controller.setEmailNotification
-              : null,
+        EmailNotificationSwitch(
+          value: _controller.emailNotification,
+          hasOwner: widget.willHaveOwner,
+          noOwnerText: 'This project will have no owner to notify.',
+          onChanged: _controller.setEmailNotification,
         ),
     ],
   );

@@ -184,9 +184,7 @@ class SettingsController extends ChangeNotifier {
       _settings = loaded;
       form.load(loaded);
       _notify();
-      await _refreshAuthStatus();
-      await _refreshSmtpPasswordStatus();
-      await _refreshSettingsPasswordStatus();
+      await _refreshStatuses();
       // Last: `df` on a slow mount can take seconds, and nothing above should
       // wait for it.
       await refreshUsage();
@@ -228,7 +226,8 @@ class SettingsController extends ChangeNotifier {
       final updated = form.toSettings(id: _settings!.id);
 
       // Authenticated with the password the settings were loaded with; a new
-      // password in `settingsPassword` only takes effect after this succeeds.
+      // password in [SettingsForm.newPassword] only takes over once the server
+      // has accepted it, below.
       //
       // ⚠️ Both secrets are sent *before* the settings, so that switching SSO on
       // in the same save finds the secret already in place rather than refusing
@@ -289,9 +288,7 @@ class SettingsController extends ChangeNotifier {
       _settings = updated;
       _notify();
 
-      await _refreshAuthStatus();
-      await _refreshSmtpPasswordStatus();
-      await _refreshSettingsPasswordStatus();
+      await _refreshStatuses();
       _say('Settings updated successfully');
     } catch (e) {
       _errorMessage = describeError(e);
@@ -322,6 +319,15 @@ class SettingsController extends ChangeNotifier {
   /// Failure is not fatal — the rest of the tab still works — so this only
   /// clears the panel rather than showing an error banner.
   Future<void> refreshAuthStatus() => _refreshAuthStatus();
+
+  /// Re-reads what the server reports beside the settings themselves: the SSO
+  /// status, and whether an SMTP password is stored and the settings password
+  /// is the default. One after the other, each notifying as it lands.
+  Future<void> _refreshStatuses() async {
+    await _refreshAuthStatus();
+    await _refreshSmtpPasswordStatus();
+    await _refreshSettingsPasswordStatus();
+  }
 
   Future<void> _refreshAuthStatus() async {
     try {

@@ -105,23 +105,7 @@ class _PublicNoticeScreenState extends State<PublicNoticeScreen> {
                         ),
                       if (config.imprintUrl.isNotEmpty ||
                           config.privacyUrl.isNotEmpty)
-                        Wrap(
-                          spacing: 8,
-                          children: [
-                            if (config.imprintUrl.isNotEmpty)
-                              TextButton(
-                                onPressed: () =>
-                                    widget.openUrl(config.imprintUrl),
-                                child: const Text('Imprint'),
-                              ),
-                            if (config.privacyUrl.isNotEmpty)
-                              TextButton(
-                                onPressed: () =>
-                                    widget.openUrl(config.privacyUrl),
-                                child: const Text('Privacy policy'),
-                              ),
-                          ],
-                        ),
+                        _links(config),
                       if (auth.errorMessage != null)
                         Text(
                           auth.errorMessage!,
@@ -133,28 +117,7 @@ class _PublicNoticeScreenState extends State<PublicNoticeScreen> {
                           'of use.',
                           style: TextStyle(color: theme.colorScheme.error),
                         ),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          FilledButton(
-                            onPressed: auth.accepting
-                                ? null
-                                : () {
-                                    setState(() => _declined = false);
-                                    auth.accept();
-                                  },
-                            child: const Text('Accept and continue'),
-                          ),
-                          OutlinedButton(
-                            onPressed: auth.accepting
-                                ? null
-                                : () => setState(() => _declined = true),
-                            child: const Text('Decline'),
-                          ),
-                        ],
-                      ),
+                      _choice(auth),
                       if (config.enabled)
                         Align(
                           alignment: Alignment.centerRight,
@@ -174,6 +137,47 @@ class _PublicNoticeScreenState extends State<PublicNoticeScreen> {
       ),
     );
   }
+
+  /// The Impressum and the privacy policy, whichever of them is set.
+  Widget _links(AuthConfigSnapshot config) => Wrap(
+    spacing: 8,
+    children: [
+      if (config.imprintUrl.isNotEmpty)
+        TextButton(
+          onPressed: () => widget.openUrl(config.imprintUrl),
+          child: const Text('Imprint'),
+        ),
+      if (config.privacyUrl.isNotEmpty)
+        TextButton(
+          onPressed: () => widget.openUrl(config.privacyUrl),
+          child: const Text('Privacy policy'),
+        ),
+    ],
+  );
+
+  /// Accept and Decline, both held while an acceptance is in flight.
+  Widget _choice(AuthController auth) => Wrap(
+    spacing: 12,
+    runSpacing: 8,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    children: [
+      FilledButton(
+        onPressed: auth.accepting
+            ? null
+            : () {
+                setState(() => _declined = false);
+                auth.accept();
+              },
+        child: const Text('Accept and continue'),
+      ),
+      OutlinedButton(
+        onPressed: auth.accepting
+            ? null
+            : () => setState(() => _declined = true),
+        child: const Text('Decline'),
+      ),
+    ],
+  );
 }
 
 class _Section extends StatelessWidget {

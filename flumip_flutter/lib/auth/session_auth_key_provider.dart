@@ -108,10 +108,7 @@ class SessionAuthKeyProvider implements RefresherClientAuthKeyProvider {
     if (session == null) {
       // The cookie is gone, expired, or was signed out. Drop the token so no
       // dead bearer is sent, and remember this so we stop asking.
-      _token = null;
-      _expires = null;
-      _lastSession = null;
-      _sessionIsDead = true;
+      _forget();
       return RefreshAuthKeyResult.failedUnauthorized;
     }
 
@@ -126,7 +123,11 @@ class SessionAuthKeyProvider implements RefresherClientAuthKeyProvider {
   ///
   /// Used on sign-out, where the browser navigates to `/auth/logout` and the
   /// server revokes the session anyway.
-  void clear() {
+  void clear() => _forget();
+
+  /// Drops the token and the identity behind it, and marks the session dead so
+  /// that nothing asks `/auth/session` again until a forced refresh.
+  void _forget() {
     _token = null;
     _expires = null;
     _lastSession = null;

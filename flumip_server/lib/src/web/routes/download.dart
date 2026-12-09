@@ -10,7 +10,7 @@ import 'package:flumip_server/src/services/auth_service.dart';
 import 'package:flumip_server/src/services/authorization_service.dart';
 import 'package:flumip_server/src/services/file_service.dart';
 import 'package:flumip_server/src/web/routes/auth_routes.dart'
-    show authCookieName;
+    show readAuthCookie;
 import 'package:serverpod/serverpod.dart';
 
 /// Serves a project's result files.
@@ -124,7 +124,7 @@ class DownloadRoute extends Route {
           : false;
       if (!enforcing) return true;
 
-      final cookie = _readAuthCookie(request);
+      final cookie = readAuthCookie(request);
       if (cookie == null) return false;
 
       final authSession = await sl<AuthService>().sessionForCookie(
@@ -185,9 +185,7 @@ class DownloadRoute extends Route {
     );
     return Response.ok(
       body: Body.fromDataStream(
-        file.openRead().map(
-          (chunk) => chunk is Uint8List ? chunk : Uint8List.fromList(chunk),
-        ),
+        file.openRead().map(_asBytes),
         contentLength: await file.length(),
         // Everything here is a result file to be saved, not rendered. Serving
         // them as octet-stream also means a project file called something.html
@@ -240,7 +238,7 @@ class DownloadRoute extends Route {
   Stream<Uint8List> _readThenDelete(Session session, File zip) async* {
     try {
       await for (final chunk in zip.openRead()) {
-        yield chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
+        yield _asBytes(chunk);
       }
     } finally {
       try {
@@ -256,6 +254,11 @@ class DownloadRoute extends Route {
       }
     }
   }
+
+  /// A chunk read off disk as the [Uint8List] a response body takes, copied
+  /// only when it is not one already.
+  static Uint8List _asBytes(List<int> chunk) =>
+      chunk is Uint8List ? chunk : Uint8List.fromList(chunk);
 
   /// `Content-Disposition: attachment`, so the browser saves rather than
   /// displays, and offers the file's own name.
@@ -284,27 +287,5 @@ class DownloadRoute extends Route {
         .trim()
         .replaceAll(RegExp(r'\s+'), '-');
     return cleaned.isEmpty ? 'project' : cleaned;
-  }
-}
-
-/// Reads the sign-in cookie, treating a malformed header as no cookie.
-///
-/// Same reasoning as the copy in `auth_routes.dart`: `CookieHeader.parse` throws
-/// on things like a duplicate cookie name set by something else on the domain,
-/// and that must not turn into a failed download.
-String? _readAuthCookie(Request request) {
-  final header = _cookieHeaderOrNull(request);
-  return header?.getCookie(authCookieName)?.value;
-}
-
-/// The parsed `Cookie` header, or null when it is absent or does not parse.
-///
-/// Relic 2.0.0-rc.3 dropped `getValueFrom(orElse:)`; `headers(accessor)` throws
-/// an `InvalidHeaderException` on a header it cannot decode.
-CookieHeader? _cookieHeaderOrNull(Request request) {
-  try {
-    return request.headers(Headers.cookie);
-  } on Exception {
-    return null;
   }
 }

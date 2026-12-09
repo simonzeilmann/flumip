@@ -14,9 +14,9 @@ import '../ui/theme.dart';
 /// one with substantial content, was squeezed into the remaining third.
 ///
 /// ⚠️ **Pure by construction.** It takes its data and its callbacks and never
-/// touches the top-level `client`, which is what makes it testable — every other
-/// widget in this tab transitively imports `main.dart`, which builds a Serverpod
-/// client and reads `web.window` at import time.
+/// touches the app-wide `client` in `services.dart`, which is what makes it
+/// testable on its own — `GenomeTab` and `SnpSection` both reach for that client
+/// unless they are handed a stand-in.
 ///
 /// The accordion is flattened into a single `ListView` rather than built from
 /// `ExpansionTile`. `ExpansionTile` owns its own expanded state, which would
@@ -136,9 +136,7 @@ class GenomeRail extends StatelessWidget {
               ? 'No genomes yet. Use "Scan for new genomes" below once the '
                     'files are in place.'
               : 'No genomes yet.',
-          style: context.text.bodySmall?.copyWith(
-            color: context.colours.onSurfaceVariant,
-          ),
+          style: context.mutedSmall,
         ),
       );
     }
@@ -268,12 +266,7 @@ class _EmptyRow extends _Row {
     context,
     Padding(
       padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
-      child: Text(
-        'No genomes in this category.',
-        style: context.text.bodySmall?.copyWith(
-          color: context.colours.onSurfaceVariant,
-        ),
-      ),
+      child: Text('No genomes in this category.', style: context.mutedSmall),
     ),
   );
 }
@@ -304,12 +297,7 @@ class _GenomeRow extends _Row {
         // The description used to be here, ellipsised inside a 260px column where
         // it was truncated to nothing useful. It belongs in the detail pane, which
         // now has room for it.
-        subtitle: Text(
-          formatBytes(genome.size),
-          style: context.text.bodySmall?.copyWith(
-            color: context.colours.onSurfaceVariant,
-          ),
-        ),
+        subtitle: Text(formatBytes(genome.size), style: context.mutedSmall),
         selected: selected,
         selectedTileColor: context.colours.secondaryContainer,
         selectedColor: context.colours.onSecondaryContainer,

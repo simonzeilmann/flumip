@@ -37,9 +37,12 @@ const authFlowCookieName = 'flumip_auth_flow';
 ///
 /// `CookieHeader.parse` throws on, for example, duplicate cookie names — which
 /// can be caused by an unrelated cookie set elsewhere on the domain. That must
-/// not break signing in, so parse failures are treated as "no cookie".
-String? _readAuthCookie(Request request) =>
-    _readCookie(request, authCookieName);
+/// not break signing in, a download or an upload, so parse failures are
+/// treated as "no cookie".
+///
+/// Shared with the download and SNP upload routes, which authenticate by the
+/// same cookie.
+String? readAuthCookie(Request request) => _readCookie(request, authCookieName);
 
 String? _readCookie(Request request, String name) {
   final header = _cookieHeaderOrNull(request);
@@ -105,6 +108,14 @@ SetCookieHeader _setCookie({
   ]);
 }
 
+/// [message] as a `text/plain` body, for answers a person reads on screen.
+Body _plainText(String message) =>
+    Body.fromString(message, mimeType: MimeType.plainText);
+
+/// [value] encoded as a JSON body, for answers the app reads.
+Body _json(Object value) =>
+    Body.fromString(jsonEncode(value), mimeType: MimeType.json);
+
 /// `GET /auth/login` — starts the flow and redirects to the provider.
 ///
 /// Also sets [authFlowCookieName] to the flow's `state`, which
@@ -159,10 +170,7 @@ class AuthLoginRoute extends Route {
       );
       // 503 rather than 500: this is "not available", and the message is written
       // for whoever is looking at the screen.
-      return Response(
-        503,
-        body: Body.fromString(e.message, mimeType: MimeType.plainText),
-      );
+      return Response(503, body: _plainText(e.message));
     }
   }
 }
@@ -185,10 +193,9 @@ class AuthCallbackRoute extends Route {
         '$description',
       );
       return Response.badRequest(
-        body: Body.fromString(
+        body: _plainText(
           'The identity provider refused this sign-in: $error'
           '${description.isEmpty ? '' : '\n$description'}',
-          mimeType: MimeType.plainText,
         ),
       );
     }
@@ -197,10 +204,9 @@ class AuthCallbackRoute extends Route {
     final state = query['state'];
     if (code == null || state == null) {
       return Response.badRequest(
-        body: Body.fromString(
+        body: _plainText(
           'This callback URL is missing the code or state parameter. It is not '
           'meant to be opened directly — start at /auth/login.',
-          mimeType: MimeType.plainText,
         ),
       );
     }
@@ -215,10 +221,9 @@ class AuthCallbackRoute extends Route {
         level: LogLevel.warning,
       );
       return Response.forbidden(
-        body: Body.fromString(
+        body: _plainText(
           'This sign-in was not started in this browser, or it took too long. '
           'Start again from the sign-in button.',
-          mimeType: MimeType.plainText,
         ),
       );
     }
@@ -248,9 +253,7 @@ class AuthCallbackRoute extends Route {
         'A sign-in could not be completed: ${e.message}',
         level: LogLevel.warning,
       );
-      return Response.forbidden(
-        body: Body.fromString(e.message, mimeType: MimeType.plainText),
-      );
+      return Response.forbidden(body: _plainText(e.message));
     }
   }
 }
@@ -264,7 +267,7 @@ class AuthSessionRoute extends Route {
 
   @override
   Future<Result> handleCall(Session session, Request request) async {
-    final cookie = _readAuthCookie(request);
+    final cookie = readAuthCookie(request);
     if (cookie == null) {
       return _noSession('There is no sign-in cookie on this request.');
     }
@@ -295,13 +298,10 @@ class AuthSessionRoute extends Route {
   /// A 401 that, on a public instance, also tells the app to show the entry
   /// notice. Nothing is created and no cookie is set until it is accepted.
   Response _noSession(String message) => Response.unauthorized(
-    body: Body.fromString(
-      jsonEncode({
-        'error': message,
-        'needsAcceptance': sl<AuthRuntime>().config.publicMode,
-      }),
-      mimeType: MimeType.json,
-    ),
+    body: _json({
+      'error': message,
+      'needsAcceptance': sl<AuthRuntime>().config.publicMode,
+    }),
   );
 }
 
@@ -334,24 +334,16 @@ class AuthGuestRoute extends Route {
     try {
       accepted = await auth.acceptAsGuest(
         session,
-        cookieValue: _readAuthCookie(request),
+        cookieValue: readAuthCookie(request),
       );
     } on AuthFlowException catch (e) {
-      return Response.notFound(
-        body: Body.fromString(
-          jsonEncode({'error': e.message}),
-          mimeType: MimeType.json,
-        ),
-      );
+      return Response.notFound(body: _json({'error': e.message}));
     }
 
     final issued = await auth.issueApiToken(session, accepted.cookieValue);
     if (issued == null) {
       return Response.unauthorized(
-        body: Body.fromString(
-          jsonEncode({'error': 'This session could not be started.'}),
-          mimeType: MimeType.json,
-        ),
+        body: _json({'error': 'This session could not be started.'}),
       );
     }
     return _tokenResponse(issued, renewCookie: accepted.cookieValue);
@@ -367,17 +359,14 @@ class AuthGuestRoute extends Route {
 Response _tokenResponse(IssuedApiToken issued, {String? renewCookie}) {
   final now = DateTime.now().toUtc();
   return Response.ok(
-    body: Body.fromString(
-      jsonEncode({
-        'token': issued.token,
-        'expiresIn': issued.expires.difference(now).inSeconds,
-        'email': issued.email,
-        'displayName': issued.displayName,
-        'isAdmin': issued.isAdmin,
-        'isGuest': issued.isGuest,
-      }),
-      mimeType: MimeType.json,
-    ),
+    body: _json({
+      'token': issued.token,
+      'expiresIn': issued.expires.difference(now).inSeconds,
+      'email': issued.email,
+      'displayName': issued.displayName,
+      'isAdmin': issued.isAdmin,
+      'isGuest': issued.isGuest,
+    }),
     headers: Headers.build((h) {
       // A bearer token must never be cached by a proxy or by the browser.
       h['cache-control'] = ['no-store'];
@@ -417,7 +406,7 @@ class AuthLogoutRoute extends Route {
     final refusal = OriginGuard.current.refuseUnlessSameOrigin(request);
     if (refusal != null) return refusal;
 
-    final cookie = _readAuthCookie(request);
+    final cookie = readAuthCookie(request);
     if (cookie != null) {
       await sl<AuthService>().revokeByCookie(session, cookie);
     }

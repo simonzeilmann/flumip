@@ -29,12 +29,13 @@ class CheckMipgenProgressFutureCall extends FutureCall<Project> {
     // the first check is ever scheduled and cleared in `mipgenIsFinished`'s
     // `finally`, so it means exactly "this run is still the one being polled".
     //
-    // ⚠️ Do **not** also gate on `pid == 0`. `getProcessPID` legitimately returns
-    // 0 when mipgen has not yet appeared in the process table, and today that
-    // case is *rescued* by the finished branch: the poll finds nothing running
-    // and `mipgenIsFinished` records the failure and clears `active`. Refusing
-    // pid 0 here would leave the project active forever with nothing polling it
-    // — stuck in the UI, and only ever on runs that had already gone wrong.
+    // ⚠️ Do **not** also gate on `pid == 0`. A stored pid of 0 is legitimate: it
+    // is what the launch records when mipgen died before it could be found (see
+    // `MipgenService._findMipgenPid`), and that case is *rescued* by the
+    // finished branch: the poll finds nothing running and `mipgenIsFinished`
+    // records the failure and clears `active`. Refusing pid 0 here would leave
+    // the project active forever with nothing polling it — stuck in the UI, and
+    // only ever on runs that had already gone wrong.
     final project = await Project.db.findById(session, object.id!);
     if (project == null) {
       session.log(
@@ -52,9 +53,11 @@ class CheckMipgenProgressFutureCall extends FutureCall<Project> {
       return;
     }
 
-    // The reloaded row, never `object`. The serialised copy is a snapshot from
-    // scheduling time, and the finish path writes the project back wholesale —
-    // so passing it would revert anything edited while mipgen was running.
+    // The reloaded row, never `object`: the serialised copy is a snapshot from
+    // scheduling time. The finish path once wrote the project back wholesale,
+    // so passing the snapshot reverted anything edited while mipgen was
+    // running; it writes only its own columns now, but the current row is still
+    // the one to act on.
     session.log(
       "Checking MIP generation progress for project ID: ${project.id}",
       level: LogLevel.info,

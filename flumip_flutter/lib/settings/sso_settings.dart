@@ -71,14 +71,15 @@ class SsoSettings extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final status = this.status;
     final secretConfigured = status?.secretConfigured ?? false;
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       spacing: 16,
       children: [
-        if (status != null && status!.redirectUri.isNotEmpty)
-          _redirectUriCard(context, status!),
+        if (status != null && status.redirectUri.isNotEmpty)
+          _redirectUriCard(context, status),
         _oidcField(
           controller: issuerController,
           label: 'OIDC issuer',
@@ -163,7 +164,7 @@ class SsoSettings extends StatelessWidget {
           ],
         ),
         _testConnection(context),
-        if (status != null && status!.enabled && !status!.enforcing)
+        if (status != null && status.enabled && !status.enforcing)
           _notEnforcingYet(context),
       ],
     );
@@ -291,9 +292,7 @@ class SsoSettings extends StatelessWidget {
               Expanded(
                 child: Text(
                   'Save first — this tests the saved settings.',
-                  style: context.text.bodySmall?.copyWith(
-                    color: context.colours.onSurfaceVariant,
-                  ),
+                  style: context.mutedSmall,
                 ),
               )
             else if (status != null)

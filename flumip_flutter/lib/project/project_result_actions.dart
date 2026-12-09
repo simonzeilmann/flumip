@@ -36,52 +36,57 @@ void _say(BuildContext context, String message) {
   ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
 }
 
-Future<void> showMipsResultDialog(BuildContext context, int projectId) async {
-  try {
-    final lines = await client.file.showMipsResult(projectId);
-    if (!context.mounted) return;
-    if (!resultHasData(lines)) {
-      _say(context, 'This run produced no MIPs.');
-      return;
-    }
-    await showTextFileDialog(
+Future<void> showMipsResultDialog(BuildContext context, int projectId) =>
+    _showResultFile(
       context,
+      load: () => client.file.showMipsResult(projectId),
       title: 'MIPs result',
-      lines: lines,
-      summary: ResultCounts.of(lines).summary,
+      noResults: 'This run produced no MIPs.',
       emptyMessage: 'No MIPs result file found.',
+      failure: 'Could not load the mips result',
     );
-  } catch (e) {
-    if (!context.mounted) return;
-    _say(context, 'Could not load the mips result: ${describeError(e)}');
-  }
-}
 
-Future<void> showSnpMipsResultDialog(
-  BuildContext context,
-  int projectId,
-) async {
+Future<void> showSnpMipsResultDialog(BuildContext context, int projectId) =>
+    _showResultFile(
+      context,
+      load: () => client.file.showSnpMipsResult(projectId),
+      title: 'SNP MIPs result',
+      noResults: 'This run produced no SNP MIPs.',
+      emptyMessage: 'No SNP MIPs result file found.',
+      failure: 'Could not load the SNP MIPs result',
+    );
+
+/// Shows a mipgen result file headed by its MIP and note counts, or says
+/// [noResults] when it holds no MIPs. [failure] prefixes a load error.
+Future<void> _showResultFile(
+  BuildContext context, {
+  required Future<List<String>> Function() load,
+  required String title,
+  required String noResults,
+  required String emptyMessage,
+  required String failure,
+}) async {
   try {
-    final lines = await client.file.showSnpMipsResult(projectId);
+    final lines = await load();
     if (!context.mounted) return;
     // ⚠️ Not just `lines.isEmpty`. The file is written with its header row even
     // when the run produced no SNP-overlapping MIPs, so a "present but empty"
     // result used to open a dialog containing one header line and nothing else,
     // which reads as a bug rather than as an answer.
     if (!resultHasData(lines)) {
-      _say(context, 'This run produced no SNP MIPs.');
+      _say(context, noResults);
       return;
     }
     await showTextFileDialog(
       context,
-      title: 'SNP MIPs result',
+      title: title,
       lines: lines,
       summary: ResultCounts.of(lines).summary,
-      emptyMessage: 'No SNP MIPs result file found.',
+      emptyMessage: emptyMessage,
     );
   } catch (e) {
     if (!context.mounted) return;
-    _say(context, 'Could not load the SNP MIPs result: ${describeError(e)}');
+    _say(context, '$failure: ${describeError(e)}');
   }
 }
 

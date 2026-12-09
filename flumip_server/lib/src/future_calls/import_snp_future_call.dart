@@ -20,6 +20,7 @@ import 'package:serverpod/serverpod.dart';
 /// `SnpService.collectCustomSnps`' reconcile pass, which is the only thing that
 /// can notice an import whose process died mid-flight — it has no way to write a
 /// terminal state for itself.
+///
 /// Safe to run more than once under Serverpod 4's at-least-once delivery, and
 /// the pattern the two progress polls were changed to follow:
 /// [SnpService.runImport] reloads the row by id rather than trusting the

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flumip_client/flumip_client.dart';
 import 'package:flumip_flutter/error_text.dart';
 import 'package:flumip_flutter/snp/picked_file.dart';
+import 'package:flumip_flutter/snp/snp_status.dart';
 import 'package:flumip_flutter/snp/snp_transport.dart';
 import 'package:flutter/foundation.dart';
 
@@ -30,12 +31,13 @@ class UploadJob {
   /// aborting a finished XHR does nothing. The tile hides its Cancel button.
   bool finishing = false;
 
-  double? get fraction => total <= 0 ? null : (sent / total).clamp(0.0, 1.0);
+  /// Clamped for the same reason as the row's own bar: see [progressFraction].
+  double? get fraction => progressFraction(sent, total);
 }
 
 /// Drives browser uploads for custom SNP sets.
 ///
-/// ⚠️ **Lives as a top-level singleton in `main.dart`, not in a widget.** An
+/// ⚠️ **Lives as a top-level singleton in `services.dart`, not in a widget.** An
 /// upload takes minutes and must survive the dialog being closed, the tab being
 /// switched, and the `TabBarView` rebuilding — none of which should cancel a
 /// transfer somebody started.
@@ -105,7 +107,6 @@ class SnpUploadController extends ChangeNotifier {
         if (!_isStillWorking(e)) rethrow;
       }
       _jobs.remove(snpId);
-      _cancels.remove(snpId);
     } on SnpUploadCancelled {
       job.cancelled = true;
       job.error = 'Cancelled.';

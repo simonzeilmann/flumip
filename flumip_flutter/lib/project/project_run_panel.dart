@@ -160,24 +160,16 @@ class ProjectRunPanel extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        SwitchListTile(
+        DeleteIntermediateFilesSwitch(
           value: deleteExcessFiles,
-          title: const Text('Delete intermediate files'),
-          subtitle: const Text(
-            'Saves a lot of disk space. Turn off to keep them for debugging.',
-          ),
-          contentPadding: EdgeInsets.zero,
           onChanged: onDeleteExcessFilesChanged,
         ),
         if (notificationsAvailable)
-          SwitchListTile(
-            value: hasOwner && project.emailNotification,
-            title: const Text('Email me when it finishes'),
-            subtitle: hasOwner
-                ? null
-                : const Text('This project has no owner to notify.'),
-            contentPadding: EdgeInsets.zero,
-            onChanged: hasOwner ? onEmailNotificationChanged : null,
+          EmailNotificationSwitch(
+            value: project.emailNotification,
+            hasOwner: hasOwner,
+            noOwnerText: 'This project has no owner to notify.',
+            onChanged: onEmailNotificationChanged,
           ),
         const SizedBox(height: 12),
         FilledButton.icon(
@@ -268,6 +260,61 @@ class ProjectRunPanel extends StatelessWidget {
   }
 }
 
+/// Whether a run deletes its intermediate files.
+///
+/// Public because the create-project form offers the same switch, with the
+/// same wording, for the run it may start.
+class DeleteIntermediateFilesSwitch extends StatelessWidget {
+  const DeleteIntermediateFilesSwitch({
+    super.key,
+    required this.value,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    value: value,
+    title: const Text('Delete intermediate files'),
+    subtitle: const Text(
+      'Saves a lot of disk space. Turn off to keep them for debugging.',
+    ),
+    contentPadding: EdgeInsets.zero,
+    onChanged: onChanged,
+  );
+}
+
+/// Whether the owner is mailed when the run finishes.
+///
+/// Without an owner there is nobody to mail, so the switch is shown off and
+/// disabled, with [noOwnerText] saying why. Public for the same reason as
+/// [DeleteIntermediateFilesSwitch].
+class EmailNotificationSwitch extends StatelessWidget {
+  const EmailNotificationSwitch({
+    super.key,
+    required this.value,
+    required this.hasOwner,
+    required this.noOwnerText,
+    required this.onChanged,
+  });
+
+  final bool value;
+  final bool hasOwner;
+  final String noOwnerText;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+    value: hasOwner && value,
+    title: const Text('Email me when it finishes'),
+    subtitle: hasOwner ? null : Text(noOwnerText),
+    contentPadding: EdgeInsets.zero,
+    onChanged: hasOwner ? onChanged : null,
+  );
+}
+
 /// Step one: the target regions mipgen designs against.
 class _BedFileStep extends StatelessWidget {
   const _BedFileStep({
@@ -328,15 +375,7 @@ class _ResultFact extends StatelessWidget {
     padding: const EdgeInsets.only(bottom: 2),
     child: Row(
       children: [
-        Expanded(
-          flex: 2,
-          child: Text(
-            label,
-            style: context.text.bodySmall?.copyWith(
-              color: context.colours.onSurfaceVariant,
-            ),
-          ),
-        ),
+        Expanded(flex: 2, child: Text(label, style: context.mutedSmall)),
         Expanded(flex: 3, child: Text(value, style: context.text.bodySmall)),
       ],
     ),

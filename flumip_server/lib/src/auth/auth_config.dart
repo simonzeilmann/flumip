@@ -222,18 +222,23 @@ class AuthConfig {
       return value;
     }
 
+    // A value that does not parse as a boolean is ignored, and is not reported
+    // as an override either.
+    bool pickBool(String envName, bool stored) {
+      final value = envValue(envName);
+      final parsed = value == null ? null : _parseBool(value);
+      if (parsed == null) return stored;
+      overrides.add(envName);
+      return parsed;
+    }
+
     // Must override in both directions: as a break-glass switch it has to be
     // able to turn authentication off, and an admin configuring everything from
     // their deployment tooling needs it to turn authentication on.
-    var loginRequired = settings?.loginRequired ?? false;
-    final enabledEnv = envValue(AuthEnv.enabled);
-    if (enabledEnv != null) {
-      final parsed = _parseBool(enabledEnv);
-      if (parsed != null) {
-        overrides.add(AuthEnv.enabled);
-        loginRequired = parsed;
-      }
-    }
+    final loginRequired = pickBool(
+      AuthEnv.enabled,
+      settings?.loginRequired ?? false,
+    );
 
     final issuer = _stripTrailingSlash(
       pick(AuthEnv.issuer, settings?.oidcIssuer ?? ''),
@@ -259,35 +264,16 @@ class AuthConfig {
     // Both directions, like FLUMIP_AUTH_ENABLED: deployment tooling switches a
     // public instance on, and it is the way back for an administrator who
     // switched one on and can no longer sign in.
-    var publicMode = settings?.publicMode ?? false;
-    final publicEnv = envValue(AuthEnv.publicMode);
-    if (publicEnv != null) {
-      final parsed = _parseBool(publicEnv);
-      if (parsed != null) {
-        overrides.add(AuthEnv.publicMode);
-        publicMode = parsed;
-      }
-    }
+    final publicMode = pickBool(
+      AuthEnv.publicMode,
+      settings?.publicMode ?? false,
+    );
 
-    var strict = false;
-    final strictEnv = envValue(AuthEnv.strict);
-    if (strictEnv != null) {
-      final parsed = _parseBool(strictEnv);
-      if (parsed != null) {
-        overrides.add(AuthEnv.strict);
-        strict = parsed;
-      }
-    }
-
-    var adminRequiresVerifiedEmail = true;
-    final verifiedEnv = envValue(AuthEnv.adminRequireVerifiedEmail);
-    if (verifiedEnv != null) {
-      final parsed = _parseBool(verifiedEnv);
-      if (parsed != null) {
-        overrides.add(AuthEnv.adminRequireVerifiedEmail);
-        adminRequiresVerifiedEmail = parsed;
-      }
-    }
+    final strict = pickBool(AuthEnv.strict, false);
+    final adminRequiresVerifiedEmail = pickBool(
+      AuthEnv.adminRequireVerifiedEmail,
+      true,
+    );
 
     final publicUrl = _stripTrailingSlash(
       pick(AuthEnv.publicUrl, settings?.authPublicUrl ?? ''),

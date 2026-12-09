@@ -1,9 +1,9 @@
-import 'package:serverpod/protocol.dart';
 import 'package:serverpod/server.dart';
 
 import '../generated/protocol.dart';
 import '../services/authorization_service.dart';
 import '../services/genome_service.dart';
+import 'endpoint_logging.dart';
 import 'flumip_endpoint.dart';
 
 /// Why a guest on a public instance cannot manage genomes. Scanning, indexing
@@ -33,38 +33,28 @@ class GenomeEndpoint extends FlumipEndpoint {
   /// \param id The ID of the genome to retrieve.
   /// \returns The genome with the specified ID.
   /// \throws Exception if an error occurs during retrieval.
-  Future<Genome> getGenome(Session session, int id) async {
-    session.log('Retrieving genome with ID: $id', level: LogLevel.info);
-    try {
+  Future<Genome> getGenome(Session session, int id) => logFailures(
+    session,
+    start: 'Retrieving genome with ID: $id',
+    failure: 'Error retrieving genome with ID: $id',
+    () async {
       return await genomeService.getGenome(session, id);
-    } catch (e) {
-      session.log(
-        'Error retrieving genome with ID: $id',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Retrieves all genomes.
   ///
   /// \param session The current session.
   /// \returns A list of all genomes.
   /// \throws Exception if an error occurs during retrieval.
-  Future<List<Genome>> getAllGenomes(Session session) async {
-    session.log('Retrieving all genomes', level: LogLevel.info);
-    try {
+  Future<List<Genome>> getAllGenomes(Session session) => logFailures(
+    session,
+    start: 'Retrieving all genomes',
+    failure: 'Error retrieving all genomes',
+    () async {
       return await genomeService.getAllGenomes(session);
-    } catch (e) {
-      session.log(
-        'Error retrieving all genomes',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Updates a genome: switches it on or off, or changes its description.
   ///
@@ -74,20 +64,16 @@ class GenomeEndpoint extends FlumipEndpoint {
   /// \param id The ID of the genome to update.
   /// \param genome The updated genome data.
   /// \throws Exception if an error occurs during the update.
-  Future<void> updateGenome(Session session, int id, Genome genome) async {
-    session.log('Updating genome with ID: $id', level: LogLevel.info);
-    try {
-      await authz.refuseNonAdmin(session, message: _adminGenomeRefusal);
-      return await genomeService.updateGenome(session, id, genome);
-    } catch (e) {
-      session.log(
-        'Error updating genome with ID: $id',
-        level: LogLevel.error,
-        exception: e,
+  Future<void> updateGenome(Session session, int id, Genome genome) =>
+      logFailures(
+        session,
+        start: 'Updating genome with ID: $id',
+        failure: 'Error updating genome with ID: $id',
+        () async {
+          await authz.refuseNonAdmin(session, message: _adminGenomeRefusal);
+          return await genomeService.updateGenome(session, id, genome);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Collects genomes from the genome directory.
   ///
@@ -97,20 +83,15 @@ class GenomeEndpoint extends FlumipEndpoint {
   ///
   /// \param session The current session.
   /// \throws Exception if an error occurs during collection.
-  Future<void> collectGenomes(Session session) async {
-    session.log('Collecting genomes', level: LogLevel.info);
-    try {
+  Future<void> collectGenomes(Session session) => logFailures(
+    session,
+    start: 'Collecting genomes',
+    failure: 'Error collecting genomes',
+    () async {
       await authz.refuseGuest(session, message: _guestGenomeRefusal);
       return await genomeService.collectGenomes(session);
-    } catch (e) {
-      session.log(
-        'Error collecting genomes',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Retrieves an SNP by its ID.
   ///
@@ -124,20 +105,15 @@ class GenomeEndpoint extends FlumipEndpoint {
   /// \param id The ID of the SNP to retrieve.
   /// \returns The SNP with the specified ID.
   /// \throws [ProjectAccessDeniedException] if the caller may not see it.
-  Future<Snp> getSnp(Session session, int id) async {
-    session.log('Retrieving SNP with ID: $id', level: LogLevel.info);
-    try {
+  Future<Snp> getSnp(Session session, int id) => logFailures(
+    session,
+    start: 'Retrieving SNP with ID: $id',
+    failure: 'Error retrieving SNP with ID: $id',
+    () async {
       final snp = await genomeService.getSnp(session, id);
       return await authz.readableSnp(session, snp);
-    } catch (e) {
-      session.log(
-        'Error retrieving SNP with ID: $id',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Retrieves the SNPs for a specific genome that the caller may be offered.
   ///
@@ -150,20 +126,16 @@ class GenomeEndpoint extends FlumipEndpoint {
   /// \param genomeId The ID of the genome to retrieve SNPs for.
   /// \returns The SNPs for the specified genome the caller may see.
   /// \throws Exception if an error occurs during retrieval.
-  Future<List<Snp>> getAllSnpForGenome(Session session, int genomeId) async {
-    session.log('Retrieving all SNPs', level: LogLevel.info);
-    try {
-      final all = await genomeService.getAllSnpForGenome(session, genomeId);
-      return await authz.listableSnps(session, all);
-    } catch (e) {
-      session.log(
-        'Error retrieving all SNPs',
-        level: LogLevel.error,
-        exception: e,
+  Future<List<Snp>> getAllSnpForGenome(Session session, int genomeId) =>
+      logFailures(
+        session,
+        start: 'Retrieving all SNPs',
+        failure: 'Error retrieving all SNPs',
+        () async {
+          final all = await genomeService.getAllSnpForGenome(session, genomeId);
+          return await authz.listableSnps(session, all);
+        },
       );
-      rethrow;
-    }
-  }
 
   // `updateSnp` used to live here. It took a whole client-supplied `Snp` row and
   // handed it straight to `Snp.db.updateRow` with no check of any kind, which was
@@ -178,19 +150,14 @@ class GenomeEndpoint extends FlumipEndpoint {
   /// \param session The current session.
   /// \returns A list of all genome categories.
   /// \throws Exception if an error occurs during retrieval.
-  Future<List<String>> getCategories(Session session) async {
-    session.log('Retrieving categories', level: LogLevel.info);
-    try {
+  Future<List<String>> getCategories(Session session) => logFailures(
+    session,
+    start: 'Retrieving categories',
+    failure: 'Error retrieving categories',
+    () async {
       return await genomeService.getGenomeCategories(session);
-    } catch (e) {
-      session.log(
-        'Error retrieving categories',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Retrieves genomes by category.
   ///
@@ -198,64 +165,41 @@ class GenomeEndpoint extends FlumipEndpoint {
   /// \param category The category to filter genomes by.
   /// \returns A list of genomes in the specified category.
   /// \throws Exception if an error occurs during retrieval.
-  Future<List<Genome>> getGenomeByCategory(
-    Session session,
-    String category,
-  ) async {
-    session.log(
-      'Retrieving genomes for category: $category',
-      level: LogLevel.info,
-    );
-    try {
-      return await genomeService.getGenomeByCategory(session, category);
-    } catch (e) {
-      session.log(
-        'Error retrieving genomes for category: $category',
-        level: LogLevel.error,
-        exception: e,
+  Future<List<Genome>> getGenomeByCategory(Session session, String category) =>
+      logFailures(
+        session,
+        start: 'Retrieving genomes for category: $category',
+        failure: 'Error retrieving genomes for category: $category',
+        () async {
+          return await genomeService.getGenomeByCategory(session, category);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Builds the index a genome needs before it can be designed against.
   ///
   /// Open to every signed-in user, like [collectGenomes]: a genome found by a
   /// scan is no use until this has run. It cannot be repeated — an indexed
   /// genome refuses — and undoing it is [deleteFastaIndex], which is not open.
-  Future<void> indexFasta(Session session, int id) async {
-    session.log('Indexing fasta for genome with ID: $id', level: LogLevel.info);
-    try {
+  Future<void> indexFasta(Session session, int id) => logFailures(
+    session,
+    start: 'Indexing fasta for genome with ID: $id',
+    failure: 'Error indexing fasta for genome with ID: $id',
+    () async {
       await authz.refuseGuest(session, message: _guestGenomeRefusal);
       return await genomeService.indexFasta(session, id);
-    } catch (e) {
-      session.log(
-        'Error indexing fasta for genome with ID: $id',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Removes a genome's index.
   ///
   /// **Administrators only** on an install with sign-in or public mode.
-  Future<void> deleteFastaIndex(Session session, int id) async {
-    session.log(
-      'Deleting fasta index for genome with ID: $id',
-      level: LogLevel.info,
-    );
-    try {
+  Future<void> deleteFastaIndex(Session session, int id) => logFailures(
+    session,
+    start: 'Deleting fasta index for genome with ID: $id',
+    failure: 'Error deleting fasta index for genome with ID: $id',
+    () async {
       await authz.refuseNonAdmin(session, message: _adminGenomeRefusal);
       return await genomeService.deleteFastaIndex(session, id);
-    } catch (e) {
-      session.log(
-        'Error deleting fasta index for genome with ID: $id',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 }

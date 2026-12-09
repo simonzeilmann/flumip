@@ -85,12 +85,19 @@ const fallbackPath =
 /// genuinely needs belongs on this list with its reason, not passed through by
 /// default.
 Map<String, String> childEnvironment(Map<String, String> parent) {
-  const kept = {'PATH', 'HOME', 'USER', 'LOGNAME', 'LANG', 'LANGUAGE'};
-  const keptToo = {'TZ', 'TMPDIR'};
+  const kept = {
+    'PATH',
+    'HOME',
+    'USER',
+    'LOGNAME',
+    'LANG',
+    'LANGUAGE',
+    'TZ',
+    'TMPDIR',
+  };
   final child = <String, String>{
     for (final MapEntry(:key, :value) in parent.entries)
-      if (kept.contains(key) || keptToo.contains(key) || key.startsWith('LC_'))
-        key: value,
+      if (kept.contains(key) || key.startsWith('LC_')) key: value,
   };
   if ((child['PATH'] ?? '').isEmpty) child['PATH'] = fallbackPath;
   return child;

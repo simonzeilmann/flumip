@@ -3,7 +3,6 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
-import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/auth/auth_runtime.dart';
 import 'package:flumip_server/src/auth/authentication_handler.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
@@ -284,11 +283,7 @@ class SettingsService {
   /// "wait and try again" [ArgumentException]. A missing password, an admin
   /// session and an enforcing server never reach it.
   ///
-  /// Never throws on the runtime lookup, for the reason given on
-  /// `FlumipEndpoint.requireLogin`: a half-initialised process must not turn
-  /// every settings call into a 500. An unavailable runtime means "not
-  /// enforcing", which keeps the password working — the safe direction, since
-  /// the alternative is a server nobody can configure.
+  /// Never throws on the runtime lookup; see [signInIsEnforcing].
   ///
   /// ⚠️ **An admin session short-circuits before any hashing happens.** That is
   /// worth keeping: verifying a PBKDF2 hash costs a few hundred milliseconds by
@@ -298,19 +293,13 @@ class SettingsService {
     Settings settings,
     String? password,
   ) async {
-    if (session.authenticated?.scopes.contains(adminScope) ?? false) {
-      return true;
-    }
-
-    var enforcing = false;
-    if (sl.isRegistered<AuthRuntime>()) {
-      try {
-        enforcing = sl<AuthRuntime>().isEnforcing;
-      } catch (_) {
-        enforcing = false;
-      }
-    }
-    if (enforcing) return false;
+    if (isAdminSession(session)) return true;
+    // Never throws, like `FlumipEndpoint.requireLogin`: a half-initialised
+    // process must not turn every settings call into a 500. An unavailable
+    // runtime means "not enforcing", which keeps the settings password
+    // working — the safe direction, since the alternative is a server nobody
+    // can configure.
+    if (signInIsEnforcing()) return false;
 
     if (password == null) return false;
     final stored = settings.settingsPassword;
@@ -392,36 +381,7 @@ class SettingsService {
     );
 
     if (settings.isEmpty) {
-      session.log("No settings found, creating defaults", level: LogLevel.info);
-      // ⚠️ The settings password is seeded here rather than as a model default,
-      // because a hash cannot be written into the yaml. A fresh install with a
-      // null column would have no break-glass credential at all, so — with
-      // single sign-on off, which is the default — nobody could open the
-      // settings tab to configure the server they just installed.
-      final initial = _initialPassword(session);
-      final inserted = await Settings.db.insertRow(
-        session,
-        Settings(settingsPassword: hashPassword(initial.password)),
-      );
-      if (initial.generated) {
-        // Two first reads racing on an empty table both insert, and the
-        // duplicate clean-up below keeps the oldest row. Announce only the
-        // password that survives, or the log would offer one that never works.
-        final oldest = await Settings.db.findFirstRow(
-          session,
-          where: (t) => t.id > 0,
-          orderBy: (t) => t.id,
-        );
-        if (oldest?.id == inserted.id) {
-          _announce(
-            '$initialSettingsPasswordLogPrefix${initial.password}\n'
-            'This is the password for the Settings tab of this new FLUMIP '
-            'install. It is shown once and stored only as a hash; change it in '
-            'Settings. To choose it yourself on the next new install, set '
-            '$initialSettingsPasswordEnv.',
-          );
-        }
-      }
+      await _insertDefaultSettings(session);
       return;
     }
 
@@ -441,12 +401,47 @@ class SettingsService {
     }
   }
 
+  /// Inserts the settings row of a new install, with its first settings
+  /// password, and announces that password if it was generated.
+  Future<void> _insertDefaultSettings(Session session) async {
+    session.log("No settings found, creating defaults", level: LogLevel.info);
+    // ⚠️ The settings password is seeded here rather than as a model default,
+    // because a hash cannot be written into the yaml. A fresh install with a
+    // null column would have no break-glass credential at all, so — with
+    // single sign-on off, which is the default — nobody could open the
+    // settings tab to configure the server they just installed.
+    final initial = _initialPassword(session);
+    final inserted = await Settings.db.insertRow(
+      session,
+      Settings(settingsPassword: hashPassword(initial.password)),
+    );
+    if (!initial.generated) return;
+
+    // Two first reads racing on an empty table both insert, and the duplicate
+    // clean-up in [_checkAndCreateSettings] keeps the oldest row. Announce only
+    // the password that survives, or the log would offer one that never works.
+    final oldest = await Settings.db.findFirstRow(
+      session,
+      where: (t) => t.id > 0,
+      orderBy: (t) => t.id,
+    );
+    if (oldest?.id == inserted.id) {
+      _announce(
+        '$initialSettingsPasswordLogPrefix${initial.password}\n'
+        'This is the password for the Settings tab of this new FLUMIP '
+        'install. It is shown once and stored only as a hash; change it in '
+        'Settings. To choose it yourself on the next new install, set '
+        '$initialSettingsPasswordEnv.',
+      );
+    }
+  }
+
   /// The first settings password of a new install.
   ///
   /// `changeme` in development and test run modes, so the dev workflow and the
   /// test suite need nothing set up. Anywhere else — production, staging —
   /// [initialSettingsPasswordEnv] if the installer set it, otherwise a random
-  /// one that [_checkAndCreateSettings] writes to the console once.
+  /// one that [_insertDefaultSettings] writes to the console once.
   ({String password, bool generated}) _initialPassword(Session session) {
     final runMode = _runMode ?? session.server.serverpod.runMode;
     if (runMode == ServerpodRunMode.development ||

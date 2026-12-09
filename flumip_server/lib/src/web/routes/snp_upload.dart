@@ -9,7 +9,7 @@ import 'package:flumip_server/src/services/settings_service.dart';
 import 'package:flumip_server/src/services/snp_service.dart';
 import 'package:flumip_server/src/web/origin_guard.dart';
 import 'package:flumip_server/src/web/routes/auth_routes.dart'
-    show authCookieName;
+    show readAuthCookie;
 import 'package:serverpod/serverpod.dart';
 
 /// Receives the bytes of an uploaded SNP file.
@@ -128,7 +128,7 @@ class SnpUploadRoute extends Route {
   /// it holds whoever ends up putting files in it. A guest set on a server
   /// that has since switched guest uploads off gets nothing more.
   Future<int> _limitFor(Session session, Snp snp) async {
-    if (snp.expires == null) return maxBytes;
+    if (!SnpService.isGuestSet(snp)) return maxBytes;
     final settings = await sl<SettingsService>().getSettings(session);
     return guestSnpMaxBytes(settings) ?? 0;
   }
@@ -146,7 +146,7 @@ class SnpUploadRoute extends Route {
           : false;
       if (!enforcing) return true;
 
-      final cookie = _readAuthCookie(request);
+      final cookie = readAuthCookie(request);
       if (cookie == null) return false;
 
       final authSession = await sl<AuthService>().sessionForCookie(
@@ -301,28 +301,5 @@ class SnpUploadRoute extends Route {
     try {
       if (await partial.exists()) await partial.delete();
     } catch (_) {}
-  }
-}
-
-/// Reads the sign-in cookie, treating a malformed header as no cookie.
-///
-/// Third copy of this, and deliberately so — same reasoning as the one in
-/// `download.dart`: `CookieHeader.parse` throws on things like a duplicate cookie
-/// name set by something else on the domain, and that must not turn into a failed
-/// upload.
-String? _readAuthCookie(Request request) {
-  final header = _cookieHeaderOrNull(request);
-  return header?.getCookie(authCookieName)?.value;
-}
-
-/// The parsed `Cookie` header, or null when it is absent or does not parse.
-///
-/// Relic 2.0.0-rc.3 dropped `getValueFrom(orElse:)`; `headers(accessor)` throws
-/// an `InvalidHeaderException` on a header it cannot decode.
-CookieHeader? _cookieHeaderOrNull(Request request) {
-  try {
-    return request.headers(Headers.cookie);
-  } on Exception {
-    return null;
   }
 }

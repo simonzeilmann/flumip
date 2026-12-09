@@ -177,12 +177,12 @@ class MyHomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final auth = this.auth ?? authController;
+    final guest = auth.state == AuthState.signedIn && auth.user!.isGuest;
     // A guest on a public instance has nothing in Settings they could change —
     // the server answers them with "no settings" — so the tab is not offered.
     // It is the last tab on purpose: dropping it moves no other index, and
     // `projectsTabIndex` / `genomesTabIndex` stay true.
-    final showSettings =
-        !(auth.state == AuthState.signedIn && auth.user!.isGuest);
+    final showSettings = !guest;
     final views = tabs ?? const [ProjectsTab(), GenomeTab(), SettingsTab()];
     final shown = showSettings ? views : views.take(2).toList();
     return DefaultTabController(
@@ -199,7 +199,7 @@ class MyHomePage extends StatelessWidget {
             const SearchButton(),
             // Only present when someone is actually signed in, so the default
             // install shows an unchanged app bar.
-            if (auth.state == AuthState.signedIn && auth.user!.isGuest)
+            if (guest)
               GuestMenu(
                 onSignIn: auth.config.enabled
                     ? () => auth.signIn(siteUrl)
@@ -261,75 +261,75 @@ class MyHomePage extends StatelessWidget {
             ),
           ),
         ),
-        bottomNavigationBar: SizedBox(
-          height: 52,
-          child: BottomAppBar(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: 12.0,
-                vertical: 6.0,
-              ),
-              child: Row(
-                children: [
-                  // A public site in Germany has to link both from every page.
-                  // Empty on an internal install, where neither is set.
-                  // Flexible, like the GitHub link: with all three on a phone,
-                  // or a large text setting, they shorten instead of pushing
-                  // the row past the edge.
-                  if (auth.config.imprintUrl.isNotEmpty)
-                    Flexible(
-                      child: _FooterLink(
-                        label: 'Imprint',
-                        onTap: () => (openUrl ?? openExternalUrl)(
-                          auth.config.imprintUrl,
-                        ),
-                      ),
-                    ),
-                  if (auth.config.privacyUrl.isNotEmpty)
-                    Flexible(
-                      child: _FooterLink(
-                        label: 'Privacy policy',
-                        onTap: () => (openUrl ?? openExternalUrl)(
-                          auth.config.privacyUrl,
-                        ),
-                      ),
-                    ),
-                  // Clickable GitHub link, pushed to the right so the version
-                  // stays at bottom-right. ⚠️ Expanded rather than a `Spacer`
-                  // in front, and only the word on a phone: the full URL is
-                  // ~290px, and at 375px it pushed the version off the end of
-                  // a `Row` that cannot wrap.
-                  Expanded(
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: InkWell(
-                        onTap: () => (openUrl ?? openExternalUrl)(_githubUrl),
-                        child: Semantics(
-                          button: true,
-                          label: 'Open project on GitHub',
-                          child: Text(
-                            MediaQuery.sizeOf(context).width < 600
-                                ? 'GitHub'
-                                : 'Github: $_githubUrl',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.bodySmall
-                                ?.copyWith(
-                                  decoration: TextDecoration.underline,
-                                ),
-                          ),
+        bottomNavigationBar: _footer(context, auth),
+      ),
+    );
+  }
+
+  /// The imprint and privacy links where a public site has them, the GitHub
+  /// link, and the version.
+  Widget _footer(BuildContext context, AuthController auth) {
+    // Looked up at the tap, not now: `openExternalUrl` is installed by `main()`.
+    void open(String url) => (openUrl ?? openExternalUrl)(url);
+    return SizedBox(
+      height: 52,
+      child: BottomAppBar(
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 12.0, vertical: 6.0),
+          child: Row(
+            children: [
+              // A public site in Germany has to link both from every page.
+              // Empty on an internal install, where neither is set.
+              // Flexible, like the GitHub link: with all three on a phone,
+              // or a large text setting, they shorten instead of pushing
+              // the row past the edge.
+              if (auth.config.imprintUrl.isNotEmpty)
+                Flexible(
+                  child: _FooterLink(
+                    label: 'Imprint',
+                    onTap: () => open(auth.config.imprintUrl),
+                  ),
+                ),
+              if (auth.config.privacyUrl.isNotEmpty)
+                Flexible(
+                  child: _FooterLink(
+                    label: 'Privacy policy',
+                    onTap: () => open(auth.config.privacyUrl),
+                  ),
+                ),
+              // Clickable GitHub link, pushed to the right so the version
+              // stays at bottom-right. ⚠️ Expanded rather than a `Spacer`
+              // in front, and only the word on a phone: the full URL is
+              // ~290px, and at 375px it pushed the version off the end of
+              // a `Row` that cannot wrap.
+              Expanded(
+                child: Align(
+                  alignment: Alignment.centerRight,
+                  child: InkWell(
+                    onTap: () => open(_githubUrl),
+                    child: Semantics(
+                      button: true,
+                      label: 'Open project on GitHub',
+                      child: Text(
+                        MediaQuery.sizeOf(context).width < 600
+                            ? 'GitHub'
+                            : 'Github: $_githubUrl',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          decoration: TextDecoration.underline,
                         ),
                       ),
                     ),
                   ),
-                  const SizedBox(width: 12),
-                  Text(
-                    version.isNotEmpty ? 'v: $version' : '',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ],
+                ),
               ),
-            ),
+              const SizedBox(width: 12),
+              Text(
+                version.isNotEmpty ? 'v: $version' : '',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
           ),
         ),
       ),

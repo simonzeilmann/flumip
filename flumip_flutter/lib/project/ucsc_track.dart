@@ -22,34 +22,26 @@ class GenomeRange {
 /// third are the start and end of one feature. One range per chromosome, spanning
 /// every feature on it.
 List<GenomeRange> genomeRanges(List<String> track) {
-  final names = <String>{};
+  // In the order each chromosome first appears.
+  final ranges = <String, GenomeRange>{};
   for (final line in track) {
     if (!line.startsWith('chr')) continue;
     final parts = line.split('\t');
-    if (parts.length >= 3) names.add(parts[0]);
+    if (parts.length < 3) continue;
+    // ⚠️ Keyed on the whole first column, not matched with
+    // `line.startsWith(name)`. A prefix match makes `chr1` swallow every
+    // feature on `chr10` through `chr19` as well, so its range spans
+    // coordinates from chromosomes it has nothing to do with and UCSC opens on
+    // a region containing no MIPs. Any panel with genes on both chr1 and chr1x
+    // was affected — which, on a human panel, is most of them.
+    final name = parts[0];
+    final range = ranges[name] ??= GenomeRange(name, 0x20000000000000, 0);
+    final start = int.parse(parts[1]);
+    final end = int.parse(parts[2]);
+    if (range.start > start) range.start = start;
+    if (range.end < end) range.end = end;
   }
-
-  final ranges = <GenomeRange>[];
-  for (final name in names) {
-    final result = GenomeRange(name, 0x20000000000000, 0);
-    for (final line in track) {
-      final parts = line.split('\t');
-      if (parts.length < 3) continue;
-      // ⚠️ An equality, not `line.startsWith(name)`. A prefix match makes `chr1`
-      // swallow every feature on `chr10` through `chr19` as well, so its range
-      // spans coordinates from chromosomes it has nothing to do with and UCSC
-      // opens on a region containing no MIPs. Any panel with genes on both chr1
-      // and chr1x was affected — which, on a human panel, is most of them.
-      if (parts[0] != name) continue;
-      final start = int.parse(parts[1]);
-      final end = int.parse(parts[2]);
-      if (result.start > start) result.start = start;
-      if (result.end < end) result.end = end;
-    }
-    ranges.add(result);
-  }
-
-  return ranges;
+  return [...ranges.values];
 }
 
 /// One UCSC Genome Browser URL per range in [track], keyed by chromosome.

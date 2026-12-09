@@ -1,3 +1,5 @@
+import 'package:intl/intl.dart';
+
 /// `2.40 GB`, `4.50 MB`, `912 bytes` — the same scale the server uses in the
 /// notification emails, so a file is never described two different ways.
 ///
@@ -32,3 +34,7 @@ String formatDuration(Duration duration) {
   final seconds = twoDigits(duration.inSeconds.remainder(60).abs());
   return '$sign${twoDigits(duration.inHours.abs())}:$minutes:$seconds';
 }
+
+/// `24.12.2026` — how the app writes a date, in a project tile and an SNP row
+/// alike.
+String formatDay(DateTime moment) => DateFormat('dd.MM.yyyy').format(moment);

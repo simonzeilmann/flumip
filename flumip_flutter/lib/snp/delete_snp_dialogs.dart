@@ -55,18 +55,8 @@ class DeleteCustomSnpDialog extends StatelessWidget {
               'It cannot be undone.',
             ),
             const SizedBox(height: 16),
-            if (usageFailed)
-              Text(
-                'Could not check which projects are using it.',
-                style: TextStyle(color: context.status.warning),
-              )
-            else if (usage.isEmpty)
-              Text(
-                'No projects are using it.',
-                style: TextStyle(color: context.colours.onSurfaceVariant),
-              )
-            else
-              _UsageWarning(usage: usage),
+            _usageNote(context, usage: usage, failed: usageFailed) ??
+                _UsageWarning(usage: usage),
           ],
         ),
       ),
@@ -77,10 +67,7 @@ class DeleteCustomSnpDialog extends StatelessWidget {
         ),
         ElevatedButton(
           onPressed: () => Navigator.of(context).pop(true),
-          style: ElevatedButton.styleFrom(
-            backgroundColor: context.colours.error,
-            foregroundColor: context.colours.onError,
-          ),
+          style: _destructive(context),
           child: const Text('Delete'),
         ),
       ],
@@ -194,16 +181,13 @@ class _AdminDeleteSnpDialogState extends State<AdminDeleteSnpDialog> {
                 ],
               ),
               const SizedBox(height: 16),
-              if (widget.usageFailed)
-                Text(
-                  'Could not check which projects are using it.',
-                  style: TextStyle(color: context.status.warning),
-                )
-              else if (widget.usage.isEmpty)
-                Text(
-                  'No projects are using it.',
-                  style: TextStyle(color: context.colours.onSurfaceVariant),
-                )
+              if (_usageNote(
+                    context,
+                    usage: widget.usage,
+                    failed: widget.usageFailed,
+                  )
+                  case final note?)
+                note
               else ...[
                 _UsageWarning(usage: widget.usage),
                 CheckboxListTile(
@@ -261,15 +245,40 @@ class _AdminDeleteSnpDialogState extends State<AdminDeleteSnpDialog> {
                   ),
                 )
               : null,
-          style: ElevatedButton.styleFrom(
-            backgroundColor: context.colours.error,
-            foregroundColor: context.colours.onError,
-          ),
+          style: _destructive(context),
           child: const Text('Delete permanently'),
         ),
       ],
     );
   }
+}
+
+/// The red confirm button both dialogs end with.
+ButtonStyle _destructive(BuildContext context) => ElevatedButton.styleFrom(
+  backgroundColor: context.colours.error,
+  foregroundColor: context.colours.onError,
+);
+
+/// The one-line answer to "is anything using it?", or null when projects are,
+/// and they have to be named instead — see [_UsageWarning].
+Widget? _usageNote(
+  BuildContext context, {
+  required List<SnpUsageDto> usage,
+  required bool failed,
+}) {
+  if (failed) {
+    return Text(
+      'Could not check which projects are using it.',
+      style: TextStyle(color: context.status.warning),
+    );
+  }
+  if (usage.isEmpty) {
+    return Text(
+      'No projects are using it.',
+      style: TextStyle(color: context.colours.onSurfaceVariant),
+    );
+  }
+  return null;
 }
 
 /// The projects that will lose their SNP, named rather than counted.

@@ -112,24 +112,7 @@ class UsageOverview extends StatelessWidget {
                     const SizedBox(height: 16),
                     _StatGrid(usage: usage),
                     const SizedBox(height: 24),
-                    Text('Disk space', style: context.text.titleSmall),
-                    const SizedBox(height: 4),
-                    Text(
-                      'The file systems the storage directories live on.',
-                      style: context.text.bodySmall?.copyWith(
-                        color: context.colours.onSurfaceVariant,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    if (usage.disks.isEmpty)
-                      Text(
-                        'No storage directory could be measured.',
-                        style: context.text.bodyMedium,
-                      ),
-                    for (final disk in usage.disks) ...[
-                      _DiskCard(disk: disk, usage: usage),
-                      if (disk != usage.disks.last) const SizedBox(height: 12),
-                    ],
+                    ..._diskSpace(context, usage),
                   ],
                 ],
               ),
@@ -139,6 +122,26 @@ class UsageOverview extends StatelessWidget {
       ),
     );
   }
+
+  /// The heading over the disks, and one card per disk.
+  List<Widget> _diskSpace(BuildContext context, UsageStatsDto usage) => [
+    Text('Disk space', style: context.text.titleSmall),
+    const SizedBox(height: 4),
+    Text(
+      'The file systems the storage directories live on.',
+      style: context.mutedSmall,
+    ),
+    const SizedBox(height: 12),
+    if (usage.disks.isEmpty)
+      Text(
+        'No storage directory could be measured.',
+        style: context.text.bodyMedium,
+      ),
+    for (final disk in usage.disks) ...[
+      _DiskCard(disk: disk, usage: usage),
+      if (disk != usage.disks.last) const SizedBox(height: 12),
+    ],
+  ];
 
   Widget _header(BuildContext context, UsageStatsDto? usage) {
     final updated = usage?.collectedAt.toLocal();
@@ -156,9 +159,7 @@ class UsageOverview extends StatelessWidget {
                     ? 'What this server holds, and how much room is left.'
                     : 'What this server holds, and how much room is left. '
                           'As of ${two(updated.hour)}:${two(updated.minute)}.',
-                style: context.text.bodySmall?.copyWith(
-                  color: context.colours.onSurfaceVariant,
-                ),
+                style: context.mutedSmall,
               ),
             ],
           ),
@@ -327,9 +328,7 @@ class _StatTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colours = context.colours;
-    final muted = context.text.bodySmall?.copyWith(
-      color: colours.onSurfaceVariant,
-    );
+    final muted = context.mutedSmall;
     return Container(
       padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
@@ -451,10 +450,9 @@ class _DiskCard extends StatelessWidget {
       DiskLevel.unknown => status.warningContainer.withValues(alpha: 0.45),
       DiskLevel.ok => colours.surfaceContainerLow,
     };
-    final muted = context.text.bodySmall?.copyWith(
-      color: colours.onSurfaceVariant,
-    );
+    final muted = context.mutedSmall;
     final advice = diskAdvice(disk);
+    final used = diskUsedFraction(disk);
 
     return Container(
       padding: const EdgeInsets.all(14),
@@ -470,50 +468,10 @@ class _DiskCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.storage_outlined,
-                size: 20,
-                color: colours.onSurfaceVariant,
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    SelectableText(
-                      level == DiskLevel.unknown
-                          ? disk.paths.join(', ')
-                          : disk.mountPoint,
-                      style: context.mono.copyWith(fontWeight: FontWeight.w600),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(disk.directories.join(' · '), style: muted),
-                  ],
-                ),
-              ),
-              if (level != DiskLevel.unknown) ...[
-                const SizedBox(width: 12),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Text(
-                      '${formatBytes(disk.availableBytes)} free',
-                      style: context.text.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    Text('of ${formatBytes(disk.totalBytes)}', style: muted),
-                  ],
-                ),
-              ],
-            ],
-          ),
+          _heading(context, level, muted),
           if (level != DiskLevel.unknown) ...[
             const SizedBox(height: 12),
-            _Meter(fraction: diskUsedFraction(disk), colour: accent),
+            _Meter(fraction: used, colour: accent),
           ],
           const SizedBox(height: 10),
           Row(
@@ -524,7 +482,7 @@ class _DiskCard extends StatelessWidget {
                 child: Text(
                   level == DiskLevel.unknown
                       ? verdict
-                      : '${(diskUsedFraction(disk) * 100).round()} % used · $verdict',
+                      : '${(used * 100).round()} % used · $verdict',
                   style: context.text.labelLarge,
                 ),
               ),
@@ -534,7 +492,7 @@ class _DiskCard extends StatelessWidget {
             const SizedBox(height: 4),
             Text(advice, style: context.text.bodySmall),
           ],
-          if (_breakdown() case final parts? when parts.isNotEmpty) ...[
+          if (_breakdown() case final parts?) ...[
             const SizedBox(height: 8),
             Text('FLUMIP data here: $parts', style: muted),
           ],
@@ -543,7 +501,54 @@ class _DiskCard extends StatelessWidget {
     );
   }
 
-  /// What FLUMIP's own rows say they take on this disk.
+  /// Where it is mounted, which of FLUMIP's directories are on it, and how
+  /// much is free.
+  Widget _heading(BuildContext context, DiskLevel level, TextStyle? muted) {
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Icon(
+          Icons.storage_outlined,
+          size: 20,
+          color: context.colours.onSurfaceVariant,
+        ),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SelectableText(
+                level == DiskLevel.unknown
+                    ? disk.paths.join(', ')
+                    : disk.mountPoint,
+                style: context.mono.copyWith(fontWeight: FontWeight.w600),
+              ),
+              const SizedBox(height: 2),
+              Text(disk.directories.join(' · '), style: muted),
+            ],
+          ),
+        ),
+        if (level != DiskLevel.unknown) ...[
+          const SizedBox(width: 12),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                '${formatBytes(disk.availableBytes)} free',
+                style: context.text.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              Text('of ${formatBytes(disk.totalBytes)}', style: muted),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
+  /// What FLUMIP's own rows say they take on this disk, or null when none of
+  /// its directories is on it or the disk could not be measured.
   ///
   /// Keyed on the directory names `UsageService.collect` gives, which is what
   /// ties a byte total to the disk its directory is on.
@@ -557,7 +562,7 @@ class _DiskCard extends StatelessWidget {
       if (disk.directories.contains('Custom SNP sets'))
         'uploaded SNP sets ${formatBytes(usage.customSnpBytes)}',
     ];
-    return parts.join(' · ');
+    return parts.isEmpty ? null : parts.join(' · ');
   }
 }
 

@@ -58,9 +58,7 @@ class _TextFileDialog extends StatelessWidget {
           if (!empty)
             Text(
               summary ?? '${lines.length} line${lines.length == 1 ? '' : 's'}',
-              style: context.text.bodySmall?.copyWith(
-                color: context.colours.onSurfaceVariant,
-              ),
+              style: context.mutedSmall,
             ),
         ],
       ),

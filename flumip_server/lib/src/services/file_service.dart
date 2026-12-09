@@ -30,44 +30,24 @@ class FileService {
       "Starting createGeneFile for project ID: $projectID",
       level: LogLevel.info,
     );
-    if (!await _checkProjectDirectoryExists(session, projectID)) {
-      session.log(
-        "Project directory does not exist for project ID: $projectID",
-        level: LogLevel.error,
-      );
-      throw FlumipFileNotFoundException(
-        message:
-            'This project has no files on the server. It may never have been '
-            'run, or its folder may have been removed.',
-      );
-    }
-    var project = await Project.db.findById(session, projectID);
-    if (project == null) {
-      session.log(
-        "Project ID does not exist: $projectID",
-        level: LogLevel.error,
-      );
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    var project = await _requireProjectWithDirectory(
+      session,
+      projectID,
+      missingDirectoryMessage:
+          'This project has no files on the server. It may never have been '
+          'run, or its folder may have been removed.',
+    );
 
     var settings = await settingsService.getSettings(session);
 
     String geneFile = "${settings.projectDir}/${project.folderName}/genes.txt";
-    if (await File(geneFile).exists()) {
-      session.log(
-        "Gene file exists, writing to: $geneFile",
-        level: LogLevel.info,
-      );
-      await _writeListToFile(session, geneFile, genes);
-    } else {
-      session.log(
-        "Gene file does not exist, creating: $geneFile",
-        level: LogLevel.info,
-      );
-      await _writeListToFile(session, geneFile, genes);
-    }
+    session.log(
+      await File(geneFile).exists()
+          ? "Gene file exists, writing to: $geneFile"
+          : "Gene file does not exist, creating: $geneFile",
+      level: LogLevel.info,
+    );
+    await _writeListToFile(session, geneFile, genes);
     session.log(
       "Gene file created successfully for project ID: $projectID",
       level: LogLevel.info,
@@ -87,34 +67,17 @@ class FileService {
       "Checking if BED file exists for project ID: $projectID",
       level: LogLevel.info,
     );
-    if (!await _checkProjectDirectoryExists(session, projectID)) {
-      session.log(
-        "Project directory does not exist for project ID: $projectID",
-        level: LogLevel.error,
-      );
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
-    var project = await Project.db.findById(session, projectID);
-    if (project == null) {
-      session.log(
-        "Project ID does not exist: $projectID",
-        level: LogLevel.error,
-      );
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    var project = await _requireProjectWithDirectory(
+      session,
+      projectID,
+      missingDirectoryMessage: 'This project no longer exists.',
+    );
 
     var settings = await settingsService.getSettings(session);
-    if (await File(
-          "${settings.projectDir}/${project.folderName}/genes.bed",
-        ).exists() &&
-        await File(
-              "${settings.projectDir}/${project.folderName}/genes.bed",
-            ).length() >
-            1024) {
+    var bedFile = File(
+      "${settings.projectDir}/${project.folderName}/genes.bed",
+    );
+    if (await bedFile.exists() && await bedFile.length() > 1024) {
       session.log(
         "BED file exists and is larger than 1024 bytes for project ID: $projectID",
         level: LogLevel.info,
@@ -146,25 +109,11 @@ class FileService {
       "Starting deleteByproducts for project ID: $projectID",
       level: LogLevel.info,
     );
-    if (!await _checkProjectDirectoryExists(session, projectID)) {
-      session.log(
-        "Project directory does not exist for project ID: $projectID",
-        level: LogLevel.error,
-      );
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
-    var project = await Project.db.findById(session, projectID);
-    if (project == null) {
-      session.log(
-        "Project ID does not exist: $projectID",
-        level: LogLevel.error,
-      );
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    await _requireProjectWithDirectory(
+      session,
+      projectID,
+      missingDirectoryMessage: 'This project no longer exists.',
+    );
 
     List<FileSystemEntity> dir = await _getFileList(session, projectID);
     for (var d in dir) {
@@ -207,16 +156,12 @@ class FileService {
     }
     var settings = await settingsService.getSettings(session);
 
-    if (await File(
+    var geneFile = File(
       "${settings.projectDir}/${project.folderName}/genes.txt",
-    ).exists()) {
-      session.log(
-        "Deleting gene file: ${settings.projectDir}/${project.folderName}/genes.txt",
-        level: LogLevel.info,
-      );
-      await File(
-        "${settings.projectDir}/${project.folderName}/genes.txt",
-      ).delete();
+    );
+    if (await geneFile.exists()) {
+      session.log("Deleting gene file: ${geneFile.path}", level: LogLevel.info);
+      await geneFile.delete();
     }
     session.log(
       "Gene file deleted successfully for project ID: $projectID",
@@ -234,25 +179,13 @@ class FileService {
       "Showing SNP MIPs result for project ID: $projectID",
       level: LogLevel.info,
     );
-    List<FileSystemEntity> dir = await _getFileList(session, projectID);
-
-    for (var d in dir) {
-      if (d.path.endsWith(".snp_mips.txt")) {
-        File f = File(d.path);
-        var lines = await f.readAsLines();
-        session.log(
-          "SNP MIPs result found for project ID: $projectID",
-          level: LogLevel.info,
-        );
-        return lines;
-      }
-    }
-
-    session.log(
-      "No SNP MIPs result found for project ID: $projectID",
-      level: LogLevel.info,
+    return _readProjectFileLines(
+      session,
+      projectID,
+      suffix: ".snp_mips.txt",
+      what: "SNP MIPs result",
+      missingLevel: LogLevel.info,
     );
-    return List.empty();
   }
 
   /// Shows the MIPs result for the specified project.
@@ -265,25 +198,12 @@ class FileService {
       "Showing MIPs result for project ID: $projectID",
       level: LogLevel.info,
     );
-    List<FileSystemEntity> dir = await _getFileList(session, projectID);
-
-    for (var d in dir) {
-      if (d.path.endsWith(".picked_mips.txt")) {
-        File f = File(d.path);
-        var lines = await f.readAsLines();
-        session.log(
-          "MIPs result found for project ID: $projectID",
-          level: LogLevel.info,
-        );
-        return lines;
-      }
-    }
-
-    session.log(
-      "No MIPs result found for project ID: $projectID",
-      level: LogLevel.warning,
+    return _readProjectFileLines(
+      session,
+      projectID,
+      suffix: ".picked_mips.txt",
+      what: "MIPs result",
     );
-    return List.empty();
   }
 
   /// Shows the MIPs progress for the specified project.
@@ -296,25 +216,12 @@ class FileService {
       "Showing MIPs progress for project ID: $projectID",
       level: LogLevel.info,
     );
-    List<FileSystemEntity> dir = await _getFileList(session, projectID);
-
-    for (var d in dir) {
-      if (d.path.endsWith(".progress.txt")) {
-        File f = File(d.path);
-        var lines = await f.readAsLines();
-        session.log(
-          "MIPs progress found for project ID: $projectID",
-          level: LogLevel.info,
-        );
-        return lines;
-      }
-    }
-
-    session.log(
-      "No MIPs progress found for project ID: $projectID",
-      level: LogLevel.warning,
+    return _readProjectFileLines(
+      session,
+      projectID,
+      suffix: ".progress.txt",
+      what: "MIPs progress",
     );
-    return List.empty();
   }
 
   Future<List<String>> showUSCSTrack(Session session, int projectID) async {
@@ -322,14 +229,33 @@ class FileService {
       "Showing USCSTrack for project ID: $projectID",
       level: LogLevel.info,
     );
+    return _readProjectFileLines(
+      session,
+      projectID,
+      suffix: ".ucsc_track.bed",
+      what: "USCS track",
+    );
+  }
+
+  /// The lines of the first file in the project directory whose path ends
+  /// with [suffix], or an empty list when there is none.
+  ///
+  /// [what] names the file in the log; [missingLevel] is how loudly its
+  /// absence is logged.
+  Future<List<String>> _readProjectFileLines(
+    Session session,
+    int projectID, {
+    required String suffix,
+    required String what,
+    LogLevel missingLevel = LogLevel.warning,
+  }) async {
     List<FileSystemEntity> dir = await _getFileList(session, projectID);
 
     for (var d in dir) {
-      if (d.path.endsWith(".ucsc_track.bed")) {
-        File f = File(d.path);
-        var lines = await f.readAsLines();
+      if (d.path.endsWith(suffix)) {
+        var lines = await File(d.path).readAsLines();
         session.log(
-          "USCS track found for project ID: $projectID",
+          "$what found for project ID: $projectID",
           level: LogLevel.info,
         );
         return lines;
@@ -337,8 +263,8 @@ class FileService {
     }
 
     session.log(
-      "No USCS track found for project ID: $projectID",
-      level: LogLevel.warning,
+      "No $what found for project ID: $projectID",
+      level: missingLevel,
     );
     return List.empty();
   }
@@ -387,27 +313,43 @@ class FileService {
   /// \returns A boolean indicating whether the project directory exists.
   /// \throws [FlumipFileNotFoundException] if the project is not found.
   Future<bool> _checkProjectDirectoryExists(Session session, int id) async {
-    SettingsService settingsService = sl<SettingsService>();
-
     session.log(
       "Checking if project directory exists for project ID: $id",
       level: LogLevel.info,
     );
-    var project = await Project.db.findById(session, id);
+    var projectDir = await projectDirectory(session, id);
+    return await projectDir.exists();
+  }
+
+  /// The project [projectID], once both it and its directory are known to
+  /// exist.
+  ///
+  /// \throws [FlumipFileNotFoundException] with [missingDirectoryMessage] if
+  /// the directory is absent, or "This project no longer exists." if the
+  /// project is.
+  Future<Project> _requireProjectWithDirectory(
+    Session session,
+    int projectID, {
+    required String missingDirectoryMessage,
+  }) async {
+    if (!await _checkProjectDirectoryExists(session, projectID)) {
+      session.log(
+        "Project directory does not exist for project ID: $projectID",
+        level: LogLevel.error,
+      );
+      throw FlumipFileNotFoundException(message: missingDirectoryMessage);
+    }
+    var project = await Project.db.findById(session, projectID);
     if (project == null) {
       session.log(
-        "Project not found for project ID: $id",
+        "Project ID does not exist: $projectID",
         level: LogLevel.error,
       );
       throw FlumipFileNotFoundException(
         message: 'This project no longer exists.',
       );
     }
-
-    var settings = await settingsService.getSettings(session);
-    return await Directory(
-      "${settings.projectDir}/${project.folderName}",
-    ).exists();
+    return project;
   }
 
   /// Retrieves the list of files for the specified project.
@@ -420,26 +362,12 @@ class FileService {
     Session session,
     int projectID,
   ) async {
-    SettingsService settingsService = sl<SettingsService>();
     session.log(
       "Getting file list for project ID: $projectID",
       level: LogLevel.info,
     );
-    var project = await Project.db.findById(session, projectID);
-    if (project == null) {
-      session.log(
-        "Project not found for project ID: $projectID",
-        level: LogLevel.error,
-      );
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
-
-    var settings = await settingsService.getSettings(session);
-    var dir = await Directory(
-      "${settings.projectDir}/${project.folderName}",
-    ).list().toList();
+    var projectDir = await projectDirectory(session, projectID);
+    var dir = await projectDir.list().toList();
     session.log(
       "File list retrieved for project ID: $projectID",
       level: LogLevel.info,

@@ -13,6 +13,16 @@ import 'package:serverpod/server.dart';
 /// Where `bwa index` output is kept, beside the FASTA it is indexing.
 const bwaIndexLogName = 'bwa-index.log';
 
+/// The files `bwa index` writes beside a FASTA. All five together are a
+/// complete index; they are also exactly what removing an index deletes.
+const _bwaIndexSuffixes = [
+  '.fa.amb',
+  '.fa.pac',
+  '.fa.sa',
+  '.fa.bwt',
+  '.fa.ann',
+];
+
 class GenomeService {
   GenomeService();
 
@@ -22,10 +32,7 @@ class GenomeService {
   /// \returns A list of genome categories.
   Future<List<String>> getGenomeCategories(Session session) async {
     var allGenomes = await getAllGenomes(session);
-    var categories = <String>{};
-    for (var genome in allGenomes) {
-      categories.add(genome.category!);
-    }
+    var categories = {for (var genome in allGenomes) genome.category!};
 
     session.log('Genome categories retrieved', level: LogLevel.info);
     return categories.toList();
@@ -41,12 +48,10 @@ class GenomeService {
     String category,
   ) async {
     var allGenomes = await getAllGenomes(session);
-    var genomes = <Genome>[];
-    for (var genome in allGenomes) {
-      if (genome.category == category) {
-        genomes.add(genome);
-      }
-    }
+    var genomes = [
+      for (var genome in allGenomes)
+        if (genome.category == category) genome,
+    ];
 
     session.log(
       'Genomes retrieved by category: $category',
@@ -62,6 +67,14 @@ class GenomeService {
   /// \returns The retrieved genome.
   Future<Genome> getGenome(Session session, int id) async {
     session.log("Retrieving genome with ID: $id", level: LogLevel.info);
+    var genome = await _findGenomeOrThrow(session, id);
+    session.log("Genome retrieved with ID: $id", level: LogLevel.info);
+    return genome;
+  }
+
+  /// The genome stored under [id], or [FlumipFileNotFoundException] when there
+  /// is none.
+  Future<Genome> _findGenomeOrThrow(Session session, int id) async {
     var genome = await Genome.db.findById(session, id);
     if (genome == null) {
       session.log("Genome not found with ID: $id", level: LogLevel.error);
@@ -69,7 +82,6 @@ class GenomeService {
         message: 'This genome no longer exists.',
       );
     }
-    session.log("Genome retrieved with ID: $id", level: LogLevel.info);
     return genome;
   }
 
@@ -98,13 +110,7 @@ class GenomeService {
   /// \param genome The genome as the caller has it; see above for what is used.
   Future<void> updateGenome(Session session, int id, Genome genome) async {
     session.log("Updating genome with ID: $id", level: LogLevel.info);
-    var genomeToUpdate = await Genome.db.findById(session, id);
-    if (genomeToUpdate == null) {
-      session.log("Genome not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This genome no longer exists.',
-      );
-    }
+    var genomeToUpdate = await _findGenomeOrThrow(session, id);
     genomeToUpdate
       ..active = genome.active
       ..description = genome.description;
@@ -145,7 +151,10 @@ class GenomeService {
       for (var genomeFolder in Directory(
         category.path,
       ).listSync().whereType<Directory>()) {
-        var existingGenome = await _genomeExists(session, genomeFolder.path);
+        var existingGenome = await _findGenomeByPath(
+          session,
+          genomeFolder.path,
+        );
         if (existingGenome != null) {
           await _processGenomeFolder(session, existingGenome, genomeFolder);
         } else {
@@ -191,8 +200,7 @@ class GenomeService {
     var foundIndex = false;
     for (var genomeFile in genomeFolder.listSync().whereType<Directory>()) {
       if (genomeFile.path.endsWith("fa")) {
-        var faFilesString = Directory(genomeFile.path).listSync().toString();
-        if (_containsFaIndexFiles(faFilesString)) {
+        if (_dirHoldsBwaIndex(genomeFile.path)) {
           existingGenome.indexed = true;
           foundIndex = true;
         }
@@ -228,8 +236,6 @@ class GenomeService {
     Genome existingGenome,
     Directory snpFolder,
   ) async {
-    FileService fileService = sl<FileService>();
-
     session.log(
       "Processing SNP folder: ${snpFolder.path}",
       level: LogLevel.info,
@@ -238,7 +244,7 @@ class GenomeService {
       var found = SnpService.snpFilesIn(snpDir.listSync());
       if (found.vcf == null || found.tbi == null) continue;
 
-      var existingSnp = await _snpExists(session, snpDir.path);
+      var existingSnp = await _findSnpByFolder(session, snpDir.path);
       if (existingSnp != null) {
         // Already known. Keeping its paths and size in step with the files is
         // `SnpService.collectCustomSnps`' reconcile pass, which runs at the end
@@ -248,15 +254,7 @@ class GenomeService {
 
       await Snp.db.insertRow(
         session,
-        Snp(
-          name: snpDir.path.split('/').last,
-          vcfPath: found.vcf!.path,
-          tbiPath: found.tbi!.path,
-          folder: snpDir.path,
-          genome: existingGenome.id,
-          size: await fileService.getDirSize(snpDir.path),
-          created: DateTime.now().toUtc(),
-        ),
+        await _newSnpRow(snpDir, found, genome: existingGenome.id),
       );
     }
     session.log(
@@ -297,9 +295,7 @@ class GenomeService {
             ".fa",
             genome.name,
           );
-          if (_containsFaIndexFiles(
-            Directory(genomeFile.path).listSync().toString(),
-          )) {
+          if (_dirHoldsBwaIndex(genomeFile.path)) {
             genome.indexed = true;
           }
         } else if (genomeFile.path.endsWith("snp")) {
@@ -311,8 +307,8 @@ class GenomeService {
     if (genome.refPath != null && genome.fastaPath != null) {
       genome.size = await fileService.getDirSize(genomeFolder.path);
       // The genome goes in first now, because `Snp.genome` is a real foreign key
-      // and there is no id to point at until the row exists. The SNP ids are then
-      // written back onto it in one update.
+      // and there is no id to point at until the row exists. Each SNP is then
+      // inserted pointing at it.
       var inserted = await Genome.db.insertRow(session, genome);
       for (var snp in snps) {
         snp.genome = inserted.id;
@@ -334,8 +330,6 @@ class GenomeService {
     Session session,
     Directory snpFolder,
   ) async {
-    FileService fileService = sl<FileService>();
-
     session.log(
       "Creating SNPs from folder: ${snpFolder.path}",
       level: LogLevel.info,
@@ -344,16 +338,7 @@ class GenomeService {
     for (var snpDir in snpFolder.listSync().whereType<Directory>()) {
       var found = SnpService.snpFilesIn(snpDir.listSync());
       if (found.vcf == null || found.tbi == null) continue;
-      snps.add(
-        Snp(
-          name: snpDir.path.split('/').last,
-          vcfPath: found.vcf!.path,
-          tbiPath: found.tbi!.path,
-          folder: snpDir.path,
-          size: await fileService.getDirSize(snpDir.path),
-          created: DateTime.now().toUtc(),
-        ),
-      );
+      snps.add(await _newSnpRow(snpDir, found));
     }
     session.log(
       "SNPs created from folder: ${snpFolder.path}",
@@ -362,16 +347,35 @@ class GenomeService {
     return snps;
   }
 
+  /// An unsaved row for the SNP set in [snpDir], whose VCF and its index
+  /// [found] has already located (both non-null).
+  Future<Snp> _newSnpRow(
+    Directory snpDir,
+    ({File? vcf, File? tbi}) found, {
+    int? genome,
+  }) async {
+    return Snp(
+      name: snpDir.path.split('/').last,
+      vcfPath: found.vcf!.path,
+      tbiPath: found.tbi!.path,
+      folder: snpDir.path,
+      genome: genome,
+      size: await sl<FileService>().getDirSize(snpDir.path),
+      created: DateTime.now().toUtc(),
+    );
+  }
+
   /// Checks if the specified files string contains FA index files.
   ///
   /// \param filesString The string containing file names.
   /// \returns A boolean indicating if the string contains FA files.
   bool _containsFaIndexFiles(String filesString) {
-    return filesString.contains(".fa.amb") &&
-        filesString.contains(".fa.pac") &&
-        filesString.contains(".fa.sa") &&
-        filesString.contains(".fa.bwt") &&
-        filesString.contains(".fa.ann");
+    return _bwaIndexSuffixes.every(filesString.contains);
+  }
+
+  /// Whether the FASTA directory at [faDirPath] holds a complete bwa index.
+  bool _dirHoldsBwaIndex(String faDirPath) {
+    return _containsFaIndexFiles(Directory(faDirPath).listSync().toString());
   }
 
   /// Clears `indexing` on [genome] when no `bwa index` for it is running.
@@ -642,11 +646,7 @@ class GenomeService {
 
     var faFiles = Directory("${genome.path!}/fa");
     for (var faFile in faFiles.listSync()) {
-      if (faFile.path.endsWith(".fa.amb") ||
-          faFile.path.endsWith(".fa.pac") ||
-          faFile.path.endsWith(".fa.sa") ||
-          faFile.path.endsWith(".fa.bwt") ||
-          faFile.path.endsWith(".fa.ann")) {
+      if (_bwaIndexSuffixes.any(faFile.path.endsWith)) {
         faFile.deleteSync();
       }
     }
@@ -701,13 +701,7 @@ class GenomeService {
       "Retrieving all SNPs for genome with ID: $genomeId",
       level: LogLevel.info,
     );
-    var genome = await Genome.db.findById(session, genomeId);
-    if (genome == null) {
-      session.log("Genome not found with ID: $genomeId", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This genome no longer exists.',
-      );
-    }
+    await _findGenomeOrThrow(session, genomeId);
     // ⚠️ Ordered, and this is a bug fix rather than tidiness. Without an
     // `orderBy` Postgres returns heap order, and an UPDATE rewrites the row at
     // the end of the heap — so flipping an SNP's sharing, or a download bumping
@@ -720,12 +714,12 @@ class GenomeService {
     );
   }
 
-  /// Checks if a genome exists by its path.
+  /// Finds the genome stored under a folder path.
   ///
   /// \param session The current session.
   /// \param path The path of the genome to check.
   /// \returns The genome if it exists, otherwise null.
-  Future<Genome?> _genomeExists(Session session, String path) async {
+  Future<Genome?> _findGenomeByPath(Session session, String path) async {
     session.log(
       "Checking if genome exists with path: $path",
       level: LogLevel.info,
@@ -737,12 +731,12 @@ class GenomeService {
     return genome.isNotEmpty ? genome.first : null;
   }
 
-  /// Checks if an SNP exists by its path.
+  /// Finds the SNP set stored under a folder path.
   ///
   /// \param session The current session.
   /// \param path The path of the SNP to check.
   /// \returns The SNP if it exists, otherwise null.
-  Future<Snp?> _snpExists(Session session, String path) async {
+  Future<Snp?> _findSnpByFolder(Session session, String path) async {
     session.log(
       "Checking if SNP exists with path: $path",
       level: LogLevel.info,

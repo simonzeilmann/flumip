@@ -355,9 +355,7 @@ class SnpGroupHeading extends StatelessWidget {
               group.hint,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
-              style: context.text.bodySmall?.copyWith(
-                color: colours.onSurfaceVariant,
-              ),
+              style: context.mutedSmall,
             ),
           ),
         ],

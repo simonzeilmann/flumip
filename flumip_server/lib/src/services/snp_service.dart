@@ -113,6 +113,10 @@ class SnpService {
     return dir;
   }
 
+  /// The last component of [dir]'s path, with or without a trailing `/`.
+  static String _dirName(Directory dir) =>
+      dir.uri.pathSegments.where((s) => s.isNotEmpty).last;
+
   // ------------------------------------------------------------------ pure ---
 
   /// Whether [snp] was added by a guest of a public instance.
@@ -308,9 +312,7 @@ class SnpService {
     if (!await root.exists()) return;
 
     for (final genomeDir in root.listSync().whereType<Directory>()) {
-      final genomeName = genomeDir.uri.pathSegments
-          .where((s) => s.isNotEmpty)
-          .last;
+      final genomeName = _dirName(genomeDir);
       final genome = await Genome.db.findFirstRow(
         session,
         where: (t) => t.name.equals(genomeName),
@@ -337,7 +339,7 @@ class SnpService {
         final inserted = await Snp.db.insertRow(
           session,
           Snp(
-            name: snpDir.uri.pathSegments.where((s) => s.isNotEmpty).last,
+            name: _dirName(snpDir),
             vcfPath: found.vcf!.path,
             tbiPath: found.tbi!.path,
             folder: snpDir.path,
@@ -464,12 +466,9 @@ class SnpService {
     // "Collect Genomes", every Recheck — declared it ready, the pickers offered
     // it, and mipgen died on it. A `ready` row was checked on its way in, and
     // only its paths or size are being refreshed here.
-    if (snp.status != SnpImportStatus.ready) {
-      final problem = await vcfProblem(found.vcf!);
-      if (problem != null) {
-        await _fail(session, snp, problem);
-        return;
-      }
+    if (snp.status != SnpImportStatus.ready &&
+        await _failedVcfCheck(session, snp, found.vcf!)) {
+      return;
     }
 
     snp
@@ -490,8 +489,7 @@ class SnpService {
 
     final cutoff = DateTime.now().toUtc().subtract(incomingSweepAfter);
     for (final dir in root.listSync().whereType<Directory>()) {
-      final name = dir.uri.pathSegments.where((s) => s.isNotEmpty).last;
-      final id = int.tryParse(name);
+      final id = int.tryParse(_dirName(dir));
       if (id == null) continue;
 
       if (await Snp.db.findById(session, id) == null) {
@@ -736,12 +734,11 @@ class SnpService {
   ) async {
     final kind = snpUploadFileKind(fileName);
     if (kind == null) {
-      session.log(
+      return _refuseUpload(
+        session,
         'Refused an upload name that is not a bare .vcf.gz or .vcf.gz.tbi, '
         'for SNP ${snp.id}',
-        level: LogLevel.warning,
       );
-      return null;
     }
 
     // Only a row that is waiting for files, or one being retried after a bad
@@ -749,11 +746,10 @@ class SnpService {
     // swap the contents under something already indexed and possibly shared.
     if (snp.status != SnpImportStatus.pending &&
         snp.status != SnpImportStatus.failed) {
-      session.log(
+      return _refuseUpload(
+        session,
         'Refused an upload to SNP ${snp.id}: it is ${snp.status.name}.',
-        level: LogLevel.warning,
       );
-      return null;
     }
 
     // ⚠️ A guest's set takes a VCF and nothing else. An index that arrives
@@ -762,11 +758,10 @@ class SnpService {
     // native code, on bytes an anonymous visitor chose. The server builds the
     // index itself instead, from a VCF it has read ([buildTabixIndex]).
     if (kind == SnpFileKind.tbi && isGuestSet(snp)) {
-      session.log(
+      return _refuseUpload(
+        session,
         'Refused an index for guest SNP ${snp.id}: the server builds its own.',
-        level: LogLevel.warning,
       );
-      return null;
     }
 
     if (snp.folder.isEmpty) return null;
@@ -778,21 +773,19 @@ class SnpService {
     final root = await (await customSnpRoot(session)).resolveSymbolicLinks();
     final resolved = await dir.resolveSymbolicLinks();
     if (!resolved.startsWith('$root/')) {
-      session.log(
+      return _refuseUpload(
+        session,
         'Refused an upload resolving outside the custom SNP tree, for SNP '
         '${snp.id}',
-        level: LogLevel.warning,
       );
-      return null;
     }
 
     final target = File('${dir.path}/$fileName');
     if (await target.exists()) {
-      session.log(
+      return _refuseUpload(
+        session,
         'Refused an upload that would overwrite ${target.path}',
-        level: LogLevel.warning,
       );
-      return null;
     }
 
     // ⚠️ One file of each kind per set, and this is a disk-space limit, not
@@ -809,12 +802,11 @@ class SnpService {
         .toList();
     final slot = _uploadSlot(snp, kind);
     if (existing.contains(kind) || !_uploadsInFlight.add(slot)) {
-      session.log(
+      return _refuseUpload(
+        session,
         'Refused a second ${kind.name} file for SNP ${snp.id}: a set holds one '
         'of each.',
-        level: LogLevel.warning,
       );
-      return null;
     }
 
     try {
@@ -832,6 +824,15 @@ class SnpService {
   void releaseUploadTarget(Snp snp, String fileName) {
     final kind = snpUploadFileKind(fileName);
     if (kind != null) _uploadsInFlight.remove(_uploadSlot(snp, kind));
+  }
+
+  /// Logs why [resolveUploadTarget] said no, and says it: always null.
+  static ({File partial, File target})? _refuseUpload(
+    Session session,
+    String reason,
+  ) {
+    session.log(reason, level: LogLevel.warning);
+    return null;
   }
 
   /// Which SNP sets are receiving which kind of file right now.
@@ -931,20 +932,10 @@ class SnpService {
     // VCF, tabix never runs — so without this, nothing whatsoever would look at
     // the bytes, and a truncated VCF would be marked ready on the strength of
     // two files simply being present.
-    final problem = await vcfProblem(found.vcf!);
-    if (problem != null) {
-      await _fail(session, snp, problem);
-      return;
-    }
+    if (await _failedVcfCheck(session, snp, found.vcf!)) return;
 
     if (found.tbi != null) {
-      snp
-        ..tbiPath = found.tbi!.path
-        ..size = await _files.getDirSize(dir.path)
-        ..status = SnpImportStatus.ready
-        ..statusMessage = ''
-        ..statusUpdated = DateTime.now().toUtc();
-      await Snp.db.updateRow(session, snp, columns: _importColumns);
+      await _markReady(session, snp, tbi: found.tbi!, folder: dir.path);
       session.log('Upload of SNP ${snp.id} finished', level: LogLevel.info);
       return;
     }
@@ -1053,18 +1044,8 @@ class SnpService {
         );
         // Same reason as the upload path: an index that came with the file means
         // tabix never runs, so this is the only thing that looks at the bytes.
-        final problem = await vcfProblem(vcf);
-        if (problem != null) {
-          await _fail(session, snp, problem);
-          return;
-        }
-        snp
-          ..tbiPath = tbi.path
-          ..size = await _files.getDirSize(dir.path)
-          ..status = SnpImportStatus.ready
-          ..statusMessage = ''
-          ..statusUpdated = DateTime.now().toUtc();
-        await Snp.db.updateRow(session, snp, columns: _importColumns);
+        if (await _failedVcfCheck(session, snp, vcf)) return;
+        await _markReady(session, snp, tbi: tbi, folder: dir.path);
         session.log('Imported SNP $snpId from its URLs', level: LogLevel.info);
         return;
       }
@@ -1173,11 +1154,7 @@ class SnpService {
       // decode. The truncation check matters more: tabix indexes a file missing
       // its EOF marker *successfully*, so asking it first would let a half-
       // arrived file through.
-      final problem = await vcfProblem(vcf);
-      if (problem != null) {
-        await _fail(session, snp, problem);
-        return;
-      }
+      if (await _failedVcfCheck(session, snp, vcf)) return;
 
       // ⚠️ A guest's file is read in full before tabix is given it, and tabix
       // is the first native code to open it. The two checks above look at 46
@@ -1248,13 +1225,7 @@ class SnpService {
         return;
       }
 
-      snp
-        ..tbiPath = tbi.path
-        ..size = await _files.getDirSize(snp.folder)
-        ..status = SnpImportStatus.ready
-        ..statusMessage = ''
-        ..statusUpdated = DateTime.now().toUtc();
-      await Snp.db.updateRow(session, snp, columns: _importColumns);
+      await _markReady(session, snp, tbi: tbi, folder: snp.folder);
       session.log('Indexed SNP ${snp.id}', level: LogLevel.info);
     } catch (e, stackTrace) {
       session.log(
@@ -1279,6 +1250,33 @@ class SnpService {
       ..statusMessage = message
       ..statusUpdated = DateTime.now().toUtc();
     await Snp.db.updateRow(session, snp, columns: _importColumns);
+  }
+
+  /// Records [tbi] as [snp]'s index and [folder]'s size as its size, and moves
+  /// it to `ready`.
+  Future<void> _markReady(
+    Session session,
+    Snp snp, {
+    required File tbi,
+    required String folder,
+  }) async {
+    snp
+      ..tbiPath = tbi.path
+      ..size = await _files.getDirSize(folder)
+      ..status = SnpImportStatus.ready
+      ..statusMessage = ''
+      ..statusUpdated = DateTime.now().toUtc();
+    await Snp.db.updateRow(session, snp, columns: _importColumns);
+  }
+
+  /// Fails [snp] with whatever [vcfProblem] finds wrong with [vcf].
+  ///
+  /// True when it did, and the caller has nothing left to do.
+  Future<bool> _failedVcfCheck(Session session, Snp snp, File vcf) async {
+    final problem = await vcfProblem(vcf);
+    if (problem == null) return false;
+    await _fail(session, snp, problem);
+    return true;
   }
 
   /// The columns an import, an upload settling or a reconcile may write.

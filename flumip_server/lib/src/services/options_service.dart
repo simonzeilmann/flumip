@@ -16,11 +16,8 @@ class OptionsService {
   ///
   /// \param session The current session.
   /// \returns The created [ProjectOptions] object.
-  Future<ProjectOptions> createProjectOptions(Session session) async {
-    var projectOptions = ProjectOptions();
-
-    return projectOptions;
-  }
+  Future<ProjectOptions> createProjectOptions(Session session) async =>
+      ProjectOptions();
 
   /// Inserts a new project options entry in the database.
   ///
@@ -36,8 +33,7 @@ class OptionsService {
     ProjectOptions options,
   ) async {
     final row = clientSettable(options).copyWith(id: null);
-    var projectOptions = await ProjectOptions.db.insertRow(session, row);
-    return projectOptions;
+    return await ProjectOptions.db.insertRow(session, row);
   }
 
   /// Retrieves a project options entry by its ID.
@@ -74,12 +70,7 @@ class OptionsService {
     int id,
     ProjectOptions options,
   ) async {
-    var projectOptions = await ProjectOptions.db.findById(session, id);
-    if (projectOptions == null) {
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    await getProjectOptions(session, id);
     await ProjectOptions.db.updateRow(
       session,
       clientSettable(options).copyWith(id: id),
@@ -98,12 +89,7 @@ class OptionsService {
   /// \throws [FlumipFileNotFoundException] if the project options are not found.
   /// \throws [ArgumentException] if a project still uses them.
   Future<void> deleteProjectOptions(Session session, int id) async {
-    var projectOptions = await ProjectOptions.db.findById(session, id);
-    if (projectOptions == null) {
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final projectOptions = await getProjectOptions(session, id);
     final users = await Project.db.count(
       session,
       where: (t) => t.options.equals(id),

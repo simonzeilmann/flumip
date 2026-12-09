@@ -11,6 +11,11 @@ import '../generated/protocol.dart';
 import '../services/mail_service.dart';
 import '../services/settings_service.dart';
 import '../services/usage_service.dart';
+import 'endpoint_logging.dart';
+
+/// An [ArgumentException] is a refusal worded for the user, not a fault, so it
+/// passes through [logFailures] without an error log.
+bool _isRefusal(Object error) => error is ArgumentException;
 
 /// Endpoint for handling settings-related operations.
 ///
@@ -47,23 +52,13 @@ class SettingsEndpoint extends Endpoint {
   ///
   /// \param session The current session.
   Future<UserSettingsDto> userSettings(Session session) async {
-    final isAdmin = session.authenticated?.scopes.contains(adminScope) ?? false;
+    final isAdmin = isAdminSession(session);
     return UserSettingsDto(
       isAdmin: isAdmin,
       // Not simply !enforcing: an admin never needs the box, so saying the
       // password is accepted would offer them a route they have no use for.
-      passwordAccepted: !isAdmin && !_isEnforcing(),
+      passwordAccepted: !isAdmin && !signInIsEnforcing(),
     );
-  }
-
-  /// Mirrors `FlumipEndpoint.requireLogin`, including its refusal to throw.
-  bool _isEnforcing() {
-    if (!sl.isRegistered<AuthRuntime>()) return false;
-    try {
-      return sl<AuthRuntime>().isEnforcing;
-    } catch (_) {
-      return false;
-    }
   }
 
   /// Retrieves the settings.
@@ -71,21 +66,14 @@ class SettingsEndpoint extends Endpoint {
   /// \param session The current session.
   /// \param password The settings password, or null to rely on an admin session.
   /// \returns The retrieved [Settings] object.
-  Future<Settings> getSettings(Session session, String? password) async {
-    session.log("Retrieving settings", level: LogLevel.info);
-    try {
-      return await settingsService.getSettingsExternal(session, password);
-    } on ArgumentException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error retrieving settings",
-        level: LogLevel.error,
-        exception: e,
+  Future<Settings> getSettings(Session session, String? password) =>
+      logFailures(
+        session,
+        start: "Retrieving settings",
+        failure: "Error retrieving settings",
+        isRefusal: _isRefusal,
+        () => settingsService.getSettingsExternal(session, password),
       );
-      rethrow;
-    }
-  }
 
   /// Updates the settings.
   ///
@@ -103,11 +91,15 @@ class SettingsEndpoint extends Endpoint {
     Session session,
     String? password,
     Settings settings,
-  ) async {
-    session.log("Updating settings", level: LogLevel.info);
-    try {
-      // Validates the caller; throws ArgumentException('Invalid password') when
-      // neither the password nor an admin session authorises this.
+  ) => logFailures(
+    session,
+    start: "Updating settings",
+    failure: "Error updating settings",
+    isRefusal: _isRefusal,
+    () async {
+      // Validates the caller; throws ArgumentException('This password is not
+      // correct.') when neither the password nor an admin session authorises
+      // this.
       await settingsService.requireAdmin(session, password);
 
       final runtime = sl<AuthRuntime>();
@@ -121,48 +113,14 @@ class SettingsEndpoint extends Endpoint {
       await runtime.refresh(session);
       final before = runtime.config;
 
-      // ⚠️ Switching public mode on is the one change here that can lock the
-      // person making it out. It enforces from the moment it is saved, and
-      // enforcing refuses the settings password — so an administrator who
-      // saved it with the password, never having signed in, would have no way
-      // back into Settings short of the environment or the database. Having
-      // them be signed in proves the way back works before they need it.
-      final isAdminSession =
-          session.authenticated?.scopes.contains(adminScope) ?? false;
-      if (settings.publicMode && !stored.publicMode && !isAdminSession) {
-        throw ArgumentException(
-          message:
-              'Sign in as an administrator before switching public mode on. '
-              'A public server no longer accepts the settings password, so '
-              'signing in is the only way back into Settings afterwards. '
-              'Switch "Require sign-in" on, sign in with an address on the '
-              'administrator list, then switch public mode on.',
-        );
-      }
-
-      // ⚠️ "Require sign-in" stays on for as long as public mode is. It does
-      // not affect visitors — public mode lets them in as guests either way —
-      // but it is what a public server falls back to when public mode is
-      // switched off: with it off, that server would open every project to
-      // anybody. Switching both off in one save is a deliberate choice and is
-      // allowed. Checked on the two settings rather than the resolved
-      // configuration, so an environment variable forcing either one cannot
-      // make every save fail.
-      if (settings.publicMode && !settings.loginRequired) {
-        throw ArgumentException(
-          message:
-              '"Require sign-in" cannot be switched off while public mode is '
-              'on: signing in is how administrators get in, and it is what '
-              'keeps projects private if public mode is switched off later. '
-              'Switch public mode off first.',
-        );
-      }
+      _refusePublicModeLockouts(session, stored: stored, incoming: settings);
 
       // ⚠️ And a public instance needs single sign-on that can actually
       // sign an administrator in, checked on what this save would leave
       // behind rather than on the switch alone: blanking the client ID or the
       // administrator list while public mode stays on is the same lockout. The
-      // session above only proves the provider worked *before* this save.
+      // admin session that _refusePublicModeLockouts asks for only proves the
+      // provider worked *before* this save.
       // Checked on the resolved configuration, so the environment counts both
       // ways — it can supply what Settings leaves empty, or force public mode on.
       final proposed = runtime.resolveFor(
@@ -174,47 +132,91 @@ class SettingsEndpoint extends Endpoint {
 
       await settingsService.updateSettings(session, settings);
       await runtime.broadcastConfigChange(session);
-      final after = runtime.config;
+      await _endSessionsLeftBehind(session, before, runtime.config);
+    },
+  );
 
-      if (before.wantsSignIn && !after.wantsSignIn) {
-        // Switching sign-in off ends every session, the caller's included.
-        // Otherwise the tokens issued while it was on stay valid for their full
-        // lifetime, so the app goes on showing people as signed in — and an
-        // administrator as an administrator — on a server that no longer
-        // authenticates anyone. The admin who threw the switch is logged out
-        // too, which is the point: there is nothing left to be signed in to.
-        //
-        // A public instance still wants sign-in — it is how administrators get
-        // in — so switching "Require sign-in" off there ends nothing.
-        final ended = await sl<AuthService>().revokeAllSessions(session);
+  /// Refuses the two public-mode changes that are judged on the settings as
+  /// sent ([incoming]) and as [stored], rather than on the resolved
+  /// configuration.
+  void _refusePublicModeLockouts(
+    Session session, {
+    required Settings stored,
+    required Settings incoming,
+  }) {
+    // ⚠️ Switching public mode on is the one change here that can lock the
+    // person making it out. It enforces from the moment it is saved, and
+    // enforcing refuses the settings password — so an administrator who
+    // saved it with the password, never having signed in, would have no way
+    // back into Settings short of the environment or the database. Having
+    // them be signed in proves the way back works before they need it.
+    if (incoming.publicMode && !stored.publicMode && !isAdminSession(session)) {
+      throw ArgumentException(
+        message:
+            'Sign in as an administrator before switching public mode on. '
+            'A public server no longer accepts the settings password, so '
+            'signing in is the only way back into Settings afterwards. '
+            'Switch "Require sign-in" on, sign in with an address on the '
+            'administrator list, then switch public mode on.',
+      );
+    }
+
+    // ⚠️ "Require sign-in" stays on for as long as public mode is. It does
+    // not affect visitors — public mode lets them in as guests either way —
+    // but it is what a public server falls back to when public mode is
+    // switched off: with it off, that server would open every project to
+    // anybody. Switching both off in one save is a deliberate choice and is
+    // allowed. Checked on the two settings rather than the resolved
+    // configuration, so an environment variable forcing either one cannot
+    // make every save fail.
+    if (incoming.publicMode && !incoming.loginRequired) {
+      throw ArgumentException(
+        message:
+            '"Require sign-in" cannot be switched off while public mode is '
+            'on: signing in is how administrators get in, and it is what '
+            'keeps projects private if public mode is switched off later. '
+            'Switch public mode off first.',
+      );
+    }
+  }
+
+  /// Ends the sessions that a change from [before] to [after] has left with
+  /// nothing to be signed in to.
+  Future<void> _endSessionsLeftBehind(
+    Session session,
+    AuthConfig before,
+    AuthConfig after,
+  ) async {
+    if (before.wantsSignIn && !after.wantsSignIn) {
+      // Switching sign-in off ends every session, the caller's included.
+      // Otherwise the tokens issued while it was on stay valid for their full
+      // lifetime, so the app goes on showing people as signed in — and an
+      // administrator as an administrator — on a server that no longer
+      // authenticates anyone. The admin who threw the switch is logged out
+      // too, which is the point: there is nothing left to be signed in to.
+      //
+      // A public instance still wants sign-in — it is how administrators get
+      // in — so switching "Require sign-in" off there ends nothing.
+      final ended = await sl<AuthService>().revokeAllSessions(session);
+      session.log(
+        'Sign-in switched off; ended $ended session(s).',
+        level: LogLevel.info,
+      );
+    } else if (before.publicMode && !after.publicMode) {
+      // Guests exist only on a public instance. Their bearers are already
+      // refused by the authentication handler once public mode is off; this
+      // removes the sessions behind them too. The refresh behind
+      // `broadcastConfigChange` in [updateSettings] has normally done it (see
+      // `AuthRuntime._endGuestSessionsIfNotPublic`, which also covers
+      // FLUMIP_PUBLIC_MODE=false); repeated here so a save never depends on
+      // that.
+      final ended = await sl<AuthService>().revokeGuestSessions(session);
+      if (ended > 0) {
         session.log(
-          'Sign-in switched off; ended $ended session(s).',
+          'Public mode switched off; ended $ended guest session(s).',
           level: LogLevel.info,
         );
-      } else if (before.publicMode && !after.publicMode) {
-        // Guests exist only on a public instance. Their bearers are already
-        // refused by the authentication handler once public mode is off; this
-        // removes the sessions behind them too. The refresh above has normally
-        // done it already (see `AuthRuntime._endGuestSessionsIfNotPublic`, which
-        // also covers FLUMIP_PUBLIC_MODE=false); repeated here so a save never
-        // depends on that.
-        final ended = await sl<AuthService>().revokeGuestSessions(session);
-        if (ended > 0) {
-          session.log(
-            'Public mode switched off; ended $ended guest session(s).',
-            level: LogLevel.info,
-          );
-        }
       }
-    } on ArgumentException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error updating settings",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
     }
   }
 
@@ -288,9 +290,12 @@ class SettingsEndpoint extends Endpoint {
     Session session,
     String? password,
     String secret,
-  ) async {
-    session.log("Setting the OIDC client secret", level: LogLevel.info);
-    try {
+  ) => logFailures(
+    session,
+    start: "Setting the OIDC client secret",
+    failure: "Error setting the OIDC client secret",
+    isRefusal: _isRefusal,
+    () async {
       await settingsService.requireAdmin(session, password);
       final settings = await settingsService.getSettings(session);
       settings.oidcClientSecret = secret.trim().isEmpty ? null : secret.trim();
@@ -301,17 +306,8 @@ class SettingsEndpoint extends Endpoint {
       );
       await Settings.db.updateRow(session, settings);
       await sl<AuthRuntime>().broadcastConfigChange(session);
-    } on ArgumentException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error setting the OIDC client secret",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Stores the SMTP password, which is never sent back.
   ///
@@ -327,24 +323,18 @@ class SettingsEndpoint extends Endpoint {
     Session session,
     String? password,
     String secret,
-  ) async {
-    session.log("Setting the SMTP password", level: LogLevel.info);
-    try {
+  ) => logFailures(
+    session,
+    start: "Setting the SMTP password",
+    failure: "Error setting the SMTP password",
+    isRefusal: _isRefusal,
+    () async {
       await settingsService.requireAdmin(session, password);
       final settings = await settingsService.getSettings(session);
       settings.smtpPassword = secret.isEmpty ? null : secret;
       await Settings.db.updateRow(session, settings);
-    } on ArgumentException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error setting the SMTP password",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Whether an SMTP password is stored, without revealing it.
   ///
@@ -375,22 +365,16 @@ class SettingsEndpoint extends Endpoint {
     Session session,
     String? password,
     String newPassword,
-  ) async {
-    session.log("Changing the settings password", level: LogLevel.info);
-    try {
+  ) => logFailures(
+    session,
+    start: "Changing the settings password",
+    failure: "Error changing the settings password",
+    isRefusal: _isRefusal,
+    () async {
       await settingsService.requireAdmin(session, password);
       await settingsService.setSettingsPassword(session, newPassword);
-    } on ArgumentException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error changing the settings password",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Whether the settings password is still the shipped default.
   ///
@@ -470,24 +454,15 @@ class SettingsEndpoint extends Endpoint {
   /// \param session The current session.
   /// \param password The settings password, or null to rely on an admin session.
   /// \param to The recipient address.
-  Future<void> sendTestMail(
-    Session session,
-    String? password,
-    String to,
-  ) async {
-    session.log("Sending test mail", level: LogLevel.info);
-    try {
-      await settingsService.requireAdmin(session, password);
-      return await mailService.sendTestMail(session, to);
-    } on ArgumentException {
-      rethrow;
-    } catch (e) {
-      session.log(
-        "Error sending test mail",
-        level: LogLevel.error,
-        exception: e,
+  Future<void> sendTestMail(Session session, String? password, String to) =>
+      logFailures(
+        session,
+        start: "Sending test mail",
+        failure: "Error sending test mail",
+        isRefusal: _isRefusal,
+        () async {
+          await settingsService.requireAdmin(session, password);
+          return await mailService.sendTestMail(session, to);
+        },
       );
-      rethrow;
-    }
-  }
 }

@@ -4,6 +4,7 @@ import 'package:serverpod/server.dart';
 import '../generated/project_options.dart';
 import '../services/authorization_service.dart';
 import '../services/options_service.dart';
+import 'endpoint_logging.dart';
 import 'flumip_endpoint.dart';
 
 /// Endpoint for handling project options-related operations.
@@ -50,20 +51,16 @@ class OptionsEndpoint extends FlumipEndpoint {
   /// \param session The current session.
   /// \param id The ID of the project options to retrieve.
   /// \returns The retrieved [ProjectOptions] object.
-  Future<ProjectOptions> getProjectOptions(Session session, int id) async {
-    session.log("Retrieving project options for ID: $id", level: LogLevel.info);
-    try {
-      await authz.requireOptionsAccessForAll(session, id);
-      return await optionsService.getProjectOptions(session, id);
-    } catch (e) {
-      session.log(
-        "Error retrieving project options for ID: $id",
-        level: LogLevel.error,
-        exception: e,
+  Future<ProjectOptions> getProjectOptions(Session session, int id) =>
+      logFailures(
+        session,
+        start: "Retrieving project options for ID: $id",
+        failure: "Error retrieving project options for ID: $id",
+        () async {
+          await authz.requireOptionsAccessForAll(session, id);
+          return await optionsService.getProjectOptions(session, id);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Updates project options.
   ///
@@ -77,37 +74,27 @@ class OptionsEndpoint extends FlumipEndpoint {
     Session session,
     int id,
     ProjectOptions options,
-  ) async {
-    session.log("Updating project options for ID: $id", level: LogLevel.info);
-    try {
+  ) => logFailures(
+    session,
+    start: "Updating project options for ID: $id",
+    failure: "Error updating project options for ID: $id",
+    () async {
       await authz.requireOptionsAccessForAll(session, id);
       return await optionsService.updateProjectOptions(session, id, options);
-    } catch (e) {
-      session.log(
-        "Error updating project options for ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Deletes project options by ID.
   ///
   /// \param session The current session.
   /// \param id The ID of the project options to delete.
-  Future<void> deleteProjectOptions(Session session, int id) async {
-    session.log("Deleting project options for ID: $id", level: LogLevel.info);
-    try {
+  Future<void> deleteProjectOptions(Session session, int id) => logFailures(
+    session,
+    start: "Deleting project options for ID: $id",
+    failure: "Error deleting project options for ID: $id",
+    () async {
       await authz.requireOptionsAccessForAll(session, id);
       return await optionsService.deleteProjectOptions(session, id);
-    } catch (e) {
-      session.log(
-        "Error deleting project options for ID: $id",
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 }

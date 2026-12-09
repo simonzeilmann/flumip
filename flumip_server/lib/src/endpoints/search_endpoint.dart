@@ -1,4 +1,5 @@
 import 'package:flumip_server/service_locator.dart';
+import 'package:flumip_server/src/endpoints/endpoint_logging.dart';
 import 'package:flumip_server/src/endpoints/flumip_endpoint.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
 import 'package:flumip_server/src/services/search_service.dart';
@@ -26,12 +27,8 @@ class SearchEndpoint extends FlumipEndpoint {
   ///
   /// \param session The current session.
   /// \param query What the user typed.
-  Future<List<SearchHitDto>> search(Session session, String query) async {
-    try {
-      return await searchService.search(session, query);
-    } catch (e) {
-      session.log('Search failed', level: LogLevel.error, exception: e);
-      rethrow;
-    }
-  }
+  Future<List<SearchHitDto>> search(Session session, String query) =>
+      logFailures(session, failure: 'Search failed', () async {
+        return await searchService.search(session, query);
+      });
 }

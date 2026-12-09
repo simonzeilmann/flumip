@@ -6,7 +6,6 @@ import 'package:flumip_flutter/snp/snp_upload_controller.dart';
 import 'package:flumip_flutter/ui/status_pill.dart';
 import 'package:flumip_flutter/ui/theme.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:intl/intl.dart';
 
 /// One action from an SNP's overflow menu.
 enum SnpAction {
@@ -102,7 +101,7 @@ class SnpTile extends StatelessWidget {
             padding: const EdgeInsets.only(top: 4),
             child: Text(
               '${formatBytes(snp.size)} · '
-              'added ${DateFormat('dd.MM.yyyy').format(snp.created)}',
+              'added ${formatDay(snp.created)}',
               style: TextStyle(
                 color: context.colours.onSurfaceVariant,
                 fontSize: 12,
@@ -147,8 +146,7 @@ class SnpTile extends StatelessWidget {
       // A guest's set on a public instance, which goes on this date.
       if (snp.expires case final expires?)
         StatusPill(
-          label:
-              'Until ${DateFormat('dd.MM.yyyy').format(lastDayKept(expires))}',
+          label: 'Until ${formatDay(lastDayKept(expires))}',
           icon: Icons.auto_delete_outlined,
           colour: colours.outline,
           tooltip: 'Deleted automatically when this day ends',

@@ -297,20 +297,15 @@ class _MipgenProgressPanelState extends State<MipgenProgressPanel> {
       );
     }
 
-    final body = Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        for (final line in shown)
-          Text(
-            line,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          ),
-      ],
-    );
+    Text logLine(String line) =>
+        Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
 
-    if (!_showAll) return body;
+    if (!_showAll) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [for (final line in tail) logLine(line)],
+      );
+    }
 
     return Container(
       constraints: const BoxConstraints(maxHeight: 220),
@@ -326,12 +321,7 @@ class _MipgenProgressPanelState extends State<MipgenProgressPanel> {
           // Built lazily: a long run's log is thousands of lines, and this sits
           // inside a subtree that rebuilds every three seconds.
           itemCount: widget.progress.lines.length,
-          itemBuilder: (context, i) => Text(
-            widget.progress.lines[i],
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: style,
-          ),
+          itemBuilder: (context, i) => logLine(widget.progress.lines[i]),
         ),
       ),
     );

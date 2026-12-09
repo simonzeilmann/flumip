@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flumip_server/service_locator.dart';
 import 'package:flumip_server/src/auth/project_access.dart';
 import 'package:flumip_server/src/auth/url_guard.dart';
+import 'package:flumip_server/src/endpoints/endpoint_logging.dart';
 import 'package:flumip_server/src/endpoints/flumip_endpoint.dart';
 import 'package:flumip_server/src/generated/protocol.dart';
 import 'package:flumip_server/src/services/authorization_service.dart';
@@ -45,20 +46,16 @@ class SnpEndpoint extends FlumipEndpoint {
   ///
   /// \param session The current session.
   /// \param genomeId The genome whose SNP sets to list.
-  Future<List<Snp>> listSnpsForGenome(Session session, int genomeId) async {
-    session.log('Listing SNPs for genome $genomeId', level: LogLevel.info);
-    try {
-      final all = await genomeService.getAllSnpForGenome(session, genomeId);
-      return await authz.listableSnps(session, all);
-    } catch (e) {
-      session.log(
-        'Error listing SNPs for genome $genomeId',
-        level: LogLevel.error,
-        exception: e,
+  Future<List<Snp>> listSnpsForGenome(Session session, int genomeId) =>
+      logFailures(
+        session,
+        start: 'Listing SNPs for genome $genomeId',
+        failure: 'Error listing SNPs for genome $genomeId',
+        () async {
+          final all = await genomeService.getAllSnpForGenome(session, genomeId);
+          return await authz.listableSnps(session, all);
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Every custom SNP this caller added, whatever state it is in.
   ///
@@ -69,9 +66,11 @@ class SnpEndpoint extends FlumipEndpoint {
   ///
   /// Doubles as the app's answer to "which of these are mine?" — the session
   /// carries no user id, so the client works it out from the ids in this list.
-  Future<List<Snp>> listMySnps(Session session) async {
-    session.log('Listing the caller\'s custom SNPs', level: LogLevel.info);
-    try {
+  Future<List<Snp>> listMySnps(Session session) => logFailures(
+    session,
+    start: 'Listing the caller\'s custom SNPs',
+    failure: 'Error listing custom SNPs',
+    () async {
       // Ordered for the same reason as `getAllSnpForGenome`: an unordered find
       // returns Postgres heap order, which moves whenever a row is updated.
       final custom = await Snp.db.find(
@@ -86,15 +85,8 @@ class SnpEndpoint extends FlumipEndpoint {
       return custom
           .where((s) => s.owner != null && s.owner == who.userId)
           .toList();
-    } catch (e) {
-      session.log(
-        'Error listing custom SNPs',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Announces a custom SNP set whose files the browser is about to send.
   ///
@@ -111,97 +103,77 @@ class SnpEndpoint extends FlumipEndpoint {
   /// A guest's set is always private and gets a deletion date
   /// (`Snp.expires`), which is also what makes the upload route hold its files
   /// to the guest size limit.
-  Future<Snp> createUpload(Session session, CustomSnpRequestDto request) async {
-    session.log(
-      'Creating an upload slot for a custom SNP',
-      level: LogLevel.info,
-    );
-    try {
-      final who = await authz.principal(session);
-      DateTime? expires;
-      if (who.isGuest) {
-        final settings = await sl<SettingsService>().getSettings(session);
-        await _requireGuestSnpRoom(session, who, settings);
-        expires = endOfDay(
-          DateTime.now().toUtc().add(guestSnpRetention(settings)),
-        );
-      }
-      final name = request.name.trim();
-      if (name.isEmpty) {
-        throw ArgumentException(message: 'An SNP set needs a name.');
-      }
-      final genome = await Genome.db.findById(session, request.genomeId);
-      if (genome == null) {
-        throw FlumipFileNotFoundException(
-          message: 'This genome no longer exists.',
-        );
-      }
-
-      final snp = await Snp.db.insertRow(
+  Future<Snp> createUpload(Session session, CustomSnpRequestDto request) =>
+      logFailures(
         session,
-        Snp(
-          name: name,
-          description: request.description.trim(),
-          vcfPath: '',
-          tbiPath: '',
-          folder: '',
-          // A guest cannot share: everyone else on a public server is a
-          // stranger.
-          private: request.private || who.isGuest,
-          custom: true,
-          genome: genome.id,
-          owner: await authz.ownerForNewSnp(session),
-          status: SnpImportStatus.pending,
-          statusMessage: 'Waiting for the files',
-          created: DateTime.now().toUtc(),
-          statusUpdated: DateTime.now().toUtc(),
-          expires: expires,
-        ),
-      );
+        start: 'Creating an upload slot for a custom SNP',
+        failure: 'Error creating an upload slot',
+        () async {
+          final who = await authz.principal(session);
+          DateTime? expires;
+          if (who.isGuest) {
+            final settings = await sl<SettingsService>().getSettings(session);
+            await _requireGuestSnpRoom(session, who, settings);
+            expires = endOfDay(
+              DateTime.now().toUtc().add(guestSnpRetention(settings)),
+            );
+          }
+          final name = _requireName(request.name);
+          final genome = await _requireGenome(session, request.genomeId);
 
-      final dir = await snpService.createUserDirectory(session, snp.id!);
-      snp.folder = dir.path;
-      await Snp.db.updateRow(session, snp);
-      return snp;
-    } catch (e) {
-      session.log(
-        'Error creating an upload slot',
-        level: LogLevel.error,
-        exception: e,
+          final snp = await Snp.db.insertRow(
+            session,
+            Snp(
+              name: name,
+              description: request.description.trim(),
+              vcfPath: '',
+              tbiPath: '',
+              folder: '',
+              // A guest cannot share: everyone else on a public server is a
+              // stranger.
+              private: request.private || who.isGuest,
+              custom: true,
+              genome: genome.id,
+              owner: await authz.ownerForNewSnp(session),
+              status: SnpImportStatus.pending,
+              statusMessage: 'Waiting for the files',
+              created: DateTime.now().toUtc(),
+              statusUpdated: DateTime.now().toUtc(),
+              expires: expires,
+            ),
+          );
+
+          await _giveDirectory(session, snp);
+          return snp;
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Step three: works out what actually arrived and settles the row.
   ///
   /// Reads the directory rather than trusting the client's account of what it
   /// sent, so a browser that dropped the second `PUT` cannot leave a row claiming
   /// to be complete.
-  Future<Snp> finishUpload(Session session, int snpId) async {
-    session.log('Finishing the upload of SNP $snpId', level: LogLevel.info);
-    try {
+  Future<Snp> finishUpload(Session session, int snpId) => logFailures(
+    session,
+    start: 'Finishing the upload of SNP $snpId',
+    failure: 'Error finishing the upload of SNP $snpId',
+    () async {
       final snp = await _writableCustom(session, snpId);
       await snpService.settleUpload(session, snp);
       return (await Snp.db.findById(session, snpId))!;
-    } catch (e) {
-      session.log(
-        'Error finishing the upload of SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Removes a custom SNP set whose upload never completed.
   ///
   /// Distinct from [deleteCustomSnp] only in intent: this is the "cancel" the app
   /// offers on a `pending` row, and refusing anything further along stops it
   /// double-serving as a delete without confirmation.
-  Future<void> cancelUpload(Session session, int snpId) async {
-    session.log('Cancelling the upload of SNP $snpId', level: LogLevel.info);
-    try {
+  Future<void> cancelUpload(Session session, int snpId) => logFailures(
+    session,
+    start: 'Cancelling the upload of SNP $snpId',
+    failure: 'Error cancelling the upload of SNP $snpId',
+    () async {
       final snp = await _writableCustom(session, snpId);
       if (snp.status != SnpImportStatus.pending &&
           snp.status != SnpImportStatus.failed) {
@@ -210,15 +182,8 @@ class SnpEndpoint extends FlumipEndpoint {
         );
       }
       await snpService.deleteSnp(session, snp);
-    } catch (e) {
-      session.log(
-        'Error cancelling the upload of SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Adds a custom SNP set whose files the server fetches for itself.
   ///
@@ -231,77 +196,61 @@ class SnpEndpoint extends FlumipEndpoint {
   /// `failed` row the user has to go and find — and, more to the point, the
   /// address check is what stops this endpoint being a request proxy into the
   /// deployment's own network. See `snpSourceUrlRejection`.
-  Future<Snp> importFromUrls(
-    Session session,
-    CustomSnpRequestDto request,
-  ) async {
-    session.log('Importing an SNP set from URLs', level: LogLevel.info);
-    try {
-      await authz.refuseGuest(session, message: _guestImportRefusal);
-      final name = request.name.trim();
-      if (name.isEmpty) {
-        throw ArgumentException(message: 'An SNP set needs a name.');
-      }
-
-      final genome = await Genome.db.findById(session, request.genomeId);
-      if (genome == null) {
-        throw FlumipFileNotFoundException(
-          message: 'This genome no longer exists.',
-        );
-      }
-
-      final (vcfUrl, tbiUrl) = await _validateSourceUrls(
+  Future<Snp> importFromUrls(Session session, CustomSnpRequestDto request) =>
+      logFailures(
         session,
-        request.urls ?? const [],
-      );
+        start: 'Importing an SNP set from URLs',
+        failure: 'Error importing an SNP set from URLs',
+        () async {
+          await authz.refuseGuest(session, message: _guestImportRefusal);
+          final name = _requireName(request.name);
 
-      final snp = await Snp.db.insertRow(
-        session,
-        Snp(
-          name: name,
-          description: request.description.trim(),
-          // Filled in by the import; a pending row has no files yet.
-          vcfPath: '',
-          tbiPath: '',
-          folder: '',
-          private: request.private,
-          custom: true,
-          genome: genome.id,
-          owner: await authz.ownerForNewSnp(session),
-          status: SnpImportStatus.pending,
-          statusMessage: 'Queued for download',
-          sourceVcfUrl: vcfUrl,
-          sourceTbiUrl: tbiUrl,
-          created: DateTime.now().toUtc(),
-          statusUpdated: DateTime.now().toUtc(),
-        ),
-      );
+          final genome = await _requireGenome(session, request.genomeId);
 
-      // The folder is derived from the row id, so it can only be set now.
-      final dir = await snpService.createUserDirectory(session, snp.id!);
-      snp.folder = dir.path;
-      await Snp.db.updateRow(session, snp);
+          final (vcfUrl, tbiUrl) = await _validateSourceUrls(
+            session,
+            request.urls ?? const [],
+          );
 
-      await snpService.scheduleSnpImport(session, snp);
-      return snp;
-    } catch (e) {
-      session.log(
-        'Error importing an SNP set from URLs',
-        level: LogLevel.error,
-        exception: e,
+          final snp = await Snp.db.insertRow(
+            session,
+            Snp(
+              name: name,
+              description: request.description.trim(),
+              // Filled in by the import; a pending row has no files yet.
+              vcfPath: '',
+              tbiPath: '',
+              folder: '',
+              private: request.private,
+              custom: true,
+              genome: genome.id,
+              owner: await authz.ownerForNewSnp(session),
+              status: SnpImportStatus.pending,
+              statusMessage: 'Queued for download',
+              sourceVcfUrl: vcfUrl,
+              sourceTbiUrl: tbiUrl,
+              created: DateTime.now().toUtc(),
+              statusUpdated: DateTime.now().toUtc(),
+            ),
+          );
+
+          await _giveDirectory(session, snp);
+
+          await snpService.scheduleSnpImport(session, snp);
+          return snp;
+        },
       );
-      rethrow;
-    }
-  }
 
   /// Puts a failed import back in the queue and reschedules it.
   ///
   /// Starts over rather than resuming: a half-download that silently continued
   /// against a *changed* remote file would produce a corrupt archive, which is a
   /// worse outcome than fetching a gigabyte twice.
-  Future<Snp> retryImport(Session session, int snpId) async {
-    session.log('Retrying the import of SNP $snpId', level: LogLevel.info);
-    try {
+  Future<Snp> retryImport(Session session, int snpId) => logFailures(
+    session,
+    start: 'Retrying the import of SNP $snpId',
+    failure: 'Error retrying the import of SNP $snpId',
+    () async {
       final snp = await _writableCustom(session, snpId);
       if (snp.status == SnpImportStatus.downloading ||
           snp.status == SnpImportStatus.indexing) {
@@ -347,15 +296,8 @@ class SnpEndpoint extends FlumipEndpoint {
 
       await snpService.scheduleSnpImport(session, snp);
       return snp;
-    } catch (e) {
-      session.log(
-        'Error retrying the import of SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Checks the supplied addresses and returns them as `(vcf, tbi)`.
   ///
@@ -427,9 +369,11 @@ class SnpEndpoint extends FlumipEndpoint {
   /// \param session The current session.
   /// \param snpId The SNP to change.
   /// \param shared True to make it visible to everybody.
-  Future<Snp> setShared(Session session, int snpId, bool shared) async {
-    session.log('Setting SNP $snpId shared=$shared', level: LogLevel.info);
-    try {
+  Future<Snp> setShared(Session session, int snpId, bool shared) => logFailures(
+    session,
+    start: 'Setting SNP $snpId shared=$shared',
+    failure: 'Error sharing SNP $snpId',
+    () async {
       await authz.refuseGuest(
         session,
         message: 'SNP sets cannot be shared on this public server.',
@@ -438,15 +382,8 @@ class SnpEndpoint extends FlumipEndpoint {
       snp.private = !shared;
       await Snp.db.updateRow(session, snp);
       return snp;
-    } catch (e) {
-      session.log(
-        'Error sharing SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Renames an SNP and rewrites its description.
   ///
@@ -457,28 +394,20 @@ class SnpEndpoint extends FlumipEndpoint {
     int snpId,
     String name,
     String description,
-  ) async {
-    session.log('Renaming SNP $snpId', level: LogLevel.info);
-    try {
-      final trimmed = name.trim();
-      if (trimmed.isEmpty) {
-        throw ArgumentException(message: 'An SNP set needs a name.');
-      }
+  ) => logFailures(
+    session,
+    start: 'Renaming SNP $snpId',
+    failure: 'Error renaming SNP $snpId',
+    () async {
+      final trimmed = _requireName(name);
       final snp = await _writableCustom(session, snpId);
       snp
         ..name = trimmed
         ..description = description.trim();
       await Snp.db.updateRow(session, snp);
       return snp;
-    } catch (e) {
-      session.log(
-        'Error renaming SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// The projects currently using this SNP.
   ///
@@ -495,8 +424,10 @@ class SnpEndpoint extends FlumipEndpoint {
   /// Administrators and an install without sign-in see everything, as
   /// [AuthorizationService.visibleProjects] decides. [deleteSnpAsAdmin] reads
   /// the unfiltered list from the service, not this.
-  Future<List<SnpUsageDto>> snpUsage(Session session, int snpId) async {
-    try {
+  Future<List<SnpUsageDto>> snpUsage(Session session, int snpId) => logFailures(
+    session,
+    failure: 'Error reading usage of SNP $snpId',
+    () async {
       final snp = await _requireSnp(session, snpId);
       await authz.requireSnpAccess(session, snp);
       final usage = await snpService.snpUsage(session, snpId);
@@ -511,15 +442,8 @@ class SnpEndpoint extends FlumipEndpoint {
               ? u
               : SnpUsageDto(projectId: 0, projectName: _hiddenProjectName),
       ];
-    } catch (e) {
-      session.log(
-        'Error reading usage of SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Deletes a custom SNP and its files. Its owner, or an administrator.
   ///
@@ -527,20 +451,15 @@ class SnpEndpoint extends FlumipEndpoint {
   /// the shared genome tree, which is a different decision needing a different
   /// gate — see [deleteSnpAsAdmin]. Keeping them as separate methods is what stops
   /// an ordinary user's delete button from ever being able to reach one.
-  Future<void> deleteCustomSnp(Session session, int snpId) async {
-    session.log('Deleting custom SNP $snpId', level: LogLevel.info);
-    try {
+  Future<void> deleteCustomSnp(Session session, int snpId) => logFailures(
+    session,
+    start: 'Deleting custom SNP $snpId',
+    failure: 'Error deleting custom SNP $snpId',
+    () async {
       final snp = await _writableCustom(session, snpId);
       await snpService.deleteSnp(session, snp);
-    } catch (e) {
-      session.log(
-        'Error deleting custom SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
-  }
+    },
+  );
 
   /// Deletes **any** SNP, including a global one, along with its files.
   ///
@@ -574,31 +493,28 @@ class SnpEndpoint extends FlumipEndpoint {
       'Administrative delete requested for SNP $snpId (force: $force)',
       level: LogLevel.warning,
     );
-    try {
-      await sl<SettingsService>().requireAdmin(session, settingsPassword);
-      final snp = await _requireSnp(session, snpId);
+    return logFailures(
+      session,
+      failure: 'Error on administrative delete of SNP $snpId',
+      () async {
+        await sl<SettingsService>().requireAdmin(session, settingsPassword);
+        final snp = await _requireSnp(session, snpId);
 
-      if (!force) {
-        final usage = await snpService.snpUsage(session, snpId);
-        if (usage.isNotEmpty) {
-          final names = usage.map((u) => u.projectName).join(', ');
-          throw ArgumentException(
-            message:
-                '${usage.length} project(s) still use this SNP set: $names. '
-                'Confirm again to delete it anyway.',
-          );
+        if (!force) {
+          final usage = await snpService.snpUsage(session, snpId);
+          if (usage.isNotEmpty) {
+            final names = usage.map((u) => u.projectName).join(', ');
+            throw ArgumentException(
+              message:
+                  '${usage.length} project(s) still use this SNP set: $names. '
+                  'Confirm again to delete it anyway.',
+            );
+          }
         }
-      }
 
-      await snpService.deleteSnp(session, snp);
-    } catch (e) {
-      session.log(
-        'Error on administrative delete of SNP $snpId',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
-    }
+        await snpService.deleteSnp(session, snp);
+      },
+    );
   }
 
   /// Rescans the custom SNP directory.
@@ -606,18 +522,40 @@ class SnpEndpoint extends FlumipEndpoint {
   /// Ungated, matching `GenomeEndpoint.collectGenomes`, which has always been.
   /// It creates nothing a user did not already put on the server's disk, and
   /// gating both is a defensible hardening for another day.
-  Future<void> collectCustomSnps(Session session) async {
-    try {
-      await authz.refuseGuest(session, message: _guestSnpRefusal);
-      await snpService.collectCustomSnps(session);
-    } catch (e) {
-      session.log(
-        'Error collecting custom SNPs',
-        level: LogLevel.error,
-        exception: e,
-      );
-      rethrow;
+  Future<void> collectCustomSnps(Session session) =>
+      logFailures(session, failure: 'Error collecting custom SNPs', () async {
+        await authz.refuseGuest(session, message: _guestSnpRefusal);
+        await snpService.collectCustomSnps(session);
+      });
+
+  /// [raw] trimmed, refusing a name that is nothing but whitespace.
+  static String _requireName(String raw) {
+    final name = raw.trim();
+    if (name.isEmpty) {
+      throw ArgumentException(message: 'An SNP set needs a name.');
     }
+    return name;
+  }
+
+  Future<Genome> _requireGenome(Session session, int genomeId) async {
+    final genome = await Genome.db.findById(session, genomeId);
+    if (genome == null) {
+      throw FlumipFileNotFoundException(
+        message: 'This genome no longer exists.',
+      );
+    }
+    return genome;
+  }
+
+  /// Makes the directory for a just-inserted [snp] and records it as its
+  /// folder.
+  ///
+  /// The folder is derived from the row id, so it can only be set once the
+  /// row exists.
+  Future<void> _giveDirectory(Session session, Snp snp) async {
+    final dir = await snpService.createUserDirectory(session, snp.id!);
+    snp.folder = dir.path;
+    await Snp.db.updateRow(session, snp);
   }
 
   Future<Snp> _requireSnp(Session session, int snpId) async {

@@ -6,6 +6,10 @@ import 'package:serverpod/serverpod.dart';
 /// The scope granted to addresses on the admin list.
 const adminScope = Scope('admin');
 
+/// Whether [session] is signed in with administrator rights.
+bool isAdminSession(Session session) =>
+    session.authenticated?.scopes.contains(adminScope) ?? false;
+
 /// Resolves a bearer token to an [AuthenticationInfo], or to null.
 ///
 /// ## Why this is installed unconditionally

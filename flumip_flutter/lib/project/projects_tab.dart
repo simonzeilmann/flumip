@@ -179,8 +179,8 @@ class _ProjectsTabState extends State<ProjectsTab> {
                   // ⚠️ Keyed on the project id, and this is load-bearing.
                   // Without a key Flutter matches children by position, so
                   // deleting one project hands its `State` — its expanded
-                  // flag, its poll, its loaded genome and SNP, and the mutable
-                  // `widget.project` it writes back into — to whichever
+                  // flag, its poll, its loaded genome and SNP, and the copy of
+                  // the project it reports back to the list — to whichever
                   // project shuffles up into that slot. That is the "zombie"
                   // row: a tile showing one project's details under another
                   // project's name.

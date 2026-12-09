@@ -16,7 +16,6 @@ import 'package:flumip_server/src/services/ucsc_track.dart';
 import 'package:serverpod/protocol.dart';
 import 'package:serverpod/server.dart';
 
-/// Service class for handling MIP generation related operations.
 /// Where mipgen's own output is kept, inside the project directory.
 ///
 /// A normal project file, so it is listed and downloadable alongside the
@@ -230,19 +229,19 @@ String pickedMipsPathOf(Settings settings, Project project) =>
     '${settings.projectDir}/${project.folderName}/'
     '${mipgenPrefixOf(project.name)}.$pickedMipsSuffix';
 
+/// Service class for handling MIP generation related operations.
 class MipgenService {
-  /// Constructor to initialize file paths for reference gene, fasta file, and SNP file.
   MipgenService();
 
   /// Creates a BED file for the specified project.
   ///
-  /// Throws an [ArgumentError] if the project ID does not exist or if no genes are found in the project.
+  /// Throws an [ArgumentException] if the project cannot have one yet (no
+  /// genome, no annotation, no genes) or changed while it was being built, and
+  /// a [BedCreationException] if the gene lookup failed or found nothing.
   ///
   /// \param session The current session.
   /// \param projectID The ID of the project for which to create the BED file.
   Future<void> createBedFile(Session session, int projectID) async {
-    ProjectService projectService = sl<ProjectService>();
-    GenomeService genomeService = sl<GenomeService>();
     SettingsService settingsService = sl<SettingsService>();
     FileService fileService = sl<FileService>();
 
@@ -250,45 +249,7 @@ class MipgenService {
       "Starting createBedFile for project ID: $projectID",
       level: LogLevel.info,
     );
-    var project = await projectService.getProject(session, projectID);
-    if (project.id == null) {
-      session.log(
-        "Project ID does not exist: $projectID",
-        level: LogLevel.error,
-      );
-      throw ArgumentException(message: 'This project no longer exists.');
-    }
-    if (project.genome == null) {
-      session.log(
-        "No genome found in project ID: $projectID",
-        level: LogLevel.error,
-      );
-      throw ArgumentException(
-        message: 'This project has no genome yet. Choose one first.',
-      );
-    }
-    var genome = await genomeService.getGenome(session, project.genome!);
-    if (genome.refPath == null || genome.refPath!.isEmpty) {
-      session.log(
-        "No reference path found in genome ID: ${project.genome}",
-        level: LogLevel.error,
-      );
-      throw ArgumentException(
-        message:
-            'The genome "${genome.name}" has no gene annotation file on this '
-            'server, so the target regions cannot be worked out. Ask your '
-            'administrator to re-scan the genome library.',
-      );
-    }
-    if (project.genes == null || project.genes!.isEmpty) {
-      session.log(
-        "No genes found in project ID: $projectID",
-        level: LogLevel.error,
-      );
-      throw ArgumentException(
-        message: 'This project has no genes yet. Add at least one first.',
-      );
-    }
+    final (:project, :genome) = await _bedInputsOf(session, projectID);
 
     var settings = await settingsService.getSettings(session);
 
@@ -303,9 +264,7 @@ class MipgenService {
     }
     session.log("Creating gene file: $geneFile", level: LogLevel.info);
     await fileService.createGeneFile(session, projectID, project.genes!);
-    List<String> arg = [];
-    arg.add(geneFile);
-    arg.add(genome.refPath!);
+    final arg = [geneFile, genome.refPath!];
 
     session.log(
       "Running exon extract script with arguments: $arg",
@@ -352,6 +311,75 @@ class MipgenService {
     session.log("Writing BED file: $bedFile", level: LogLevel.info);
     await fileService.writeStringToFile(session, bedFile, process.stdout);
 
+    await _markBedFileCreated(session, projectID, project);
+    session.log(
+      "BED file created successfully for project ID: $projectID",
+      level: LogLevel.info,
+    );
+  }
+
+  /// [projectID]'s project and its genome, once both are known to have what a
+  /// BED file is built from: a genome with a gene annotation file, and genes.
+  ///
+  /// Throws the reason they do not, as something the user can act on.
+  Future<({Project project, Genome genome})> _bedInputsOf(
+    Session session,
+    int projectID,
+  ) async {
+    ProjectService projectService = sl<ProjectService>();
+    GenomeService genomeService = sl<GenomeService>();
+
+    var project = await projectService.getProject(session, projectID);
+    if (project.id == null) {
+      session.log(
+        "Project ID does not exist: $projectID",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(message: 'This project no longer exists.');
+    }
+    if (project.genome == null) {
+      session.log(
+        "No genome found in project ID: $projectID",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message: 'This project has no genome yet. Choose one first.',
+      );
+    }
+    var genome = await genomeService.getGenome(session, project.genome!);
+    if (genome.refPath == null || genome.refPath!.isEmpty) {
+      session.log(
+        "No reference path found in genome ID: ${project.genome}",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message:
+            'The genome "${genome.name}" has no gene annotation file on this '
+            'server, so the target regions cannot be worked out. Ask your '
+            'administrator to re-scan the genome library.',
+      );
+    }
+    if (project.genes == null || project.genes!.isEmpty) {
+      session.log(
+        "No genes found in project ID: $projectID",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message: 'This project has no genes yet. Add at least one first.',
+      );
+    }
+
+    return (project: project, genome: genome);
+  }
+
+  /// Records that project [projectID]'s BED file is built — unless its genome
+  /// or genes differ from [project], the row the BED was built from, which
+  /// throws instead.
+  Future<void> _markBedFileCreated(
+    Session session,
+    int projectID,
+    Project project,
+  ) async {
     // ⚠️ Only if the project still has the genome and the genes this BED was
     // cut from. `project` was read before a script that may run for minutes;
     // a genome changed meanwhile has just reset `bedFileCreated` (see
@@ -384,10 +412,6 @@ class MipgenService {
       where: (t) => t.id.equals(projectID) & t.genome.equals(project.genome),
     );
     if (updated.isEmpty) throw ArgumentException(message: changed);
-    session.log(
-      "BED file created successfully for project ID: $projectID",
-      level: LogLevel.info,
-    );
   }
 
   /// Generates MIPs for the specified project.
@@ -448,10 +472,7 @@ class MipgenService {
 
       final limit = run.settings.maxConcurrentRuns;
       if (limit > 0) {
-        final running = await Project.db.count(
-          session,
-          where: (t) => t.active.equals(true),
-        );
+        final running = await _runningCount(session);
         final waiting = await Project.db.count(
           session,
           where: (t) => t.queuedAt.notEquals(null),
@@ -463,9 +484,7 @@ class MipgenService {
           project.cleanup = deleteExcessFiles;
           // Cleared now rather than at the start, so the tile stops showing the
           // last run's verdict while this one waits.
-          project.error = '';
-          project.warning = '';
-          project.completedIn = null;
+          _clearLastVerdict(project);
           await Project.db.updateRow(
             session,
             project,
@@ -537,13 +556,7 @@ class MipgenService {
       final settings = await sl<SettingsService>().getSettings(session);
       while (true) {
         final limit = settings.maxConcurrentRuns;
-        if (limit > 0) {
-          final running = await Project.db.count(
-            session,
-            where: (t) => t.active.equals(true),
-          );
-          if (running >= limit) return;
-        }
+        if (limit > 0 && await _runningCount(session) >= limit) return;
 
         final first = await Project.db.findFirstRow(
           session,
@@ -606,6 +619,18 @@ class MipgenService {
         stackTrace: stackTrace,
       );
     }
+  }
+
+  /// How many projects have a run going, across the whole server.
+  static Future<int> _runningCount(Session session) =>
+      Project.db.count(session, where: (t) => t.active.equals(true));
+
+  /// Forgets how [project]'s last run ended — its error, warning and duration —
+  /// in memory only; the caller writes the columns.
+  static void _clearLastVerdict(Project project) {
+    project.error = '';
+    project.warning = '';
+    project.completedIn = null;
   }
 
   /// Refuses a guest who already has a run going or waiting.
@@ -686,50 +711,7 @@ class MipgenService {
             'Ask your administrator to re-scan the genome library.',
       );
     }
-    Snp? snp;
-    if (project.snp != null) {
-      snp = await genomeService.getSnp(session, project.snp!);
-
-      // ⚠️ Loud rather than quiet, and this is a change in behaviour. The old
-      // code simply left `-snp_file` off the command line when the paths were
-      // empty, so a project whose SNP had gone bad still ran — and produced a
-      // perfectly plausible set of MIPs designed without the masking the user
-      // asked for. Nothing about the result would have said so. Now that an SNP
-      // can fail to import or be deleted out from under a project, that failure
-      // mode is reachable in normal use, and a refusal somebody has to read is
-      // the only honest answer.
-      if (snp.status != SnpImportStatus.ready ||
-          snp.vcfPath.isEmpty ||
-          snp.tbiPath.isEmpty) {
-        session.log(
-          "Refusing to run project ${project.id}: SNP ${snp.id} is "
-          "${snp.status.name} and cannot be used.",
-          level: LogLevel.error,
-        );
-        throw ArgumentException(
-          message:
-              'The SNP set "${snp.name}" is not usable '
-              '(${snp.status.name}). Pick another one, or none, and try again.',
-        );
-      }
-
-      // Variants on another build's coordinates mask the wrong bases, and the
-      // design would look perfectly normal. The setter refuses this pairing
-      // now, but rows written before it did can still hold one. A null genome
-      // is an SNP set from before the link existed, which boot backfills.
-      if (snp.genome != null && snp.genome != project.genome) {
-        session.log(
-          "Refusing to run project ${project.id}: SNP ${snp.id} is for genome "
-          "${snp.genome}, the project for ${project.genome}.",
-          level: LogLevel.error,
-        );
-        throw ArgumentException(
-          message:
-              'The SNP set "${snp.name}" is for a different genome build. '
-              'Pick another one, or none, and try again.',
-        );
-      }
-    }
+    final snp = await _usableSnpOf(session, project);
 
     // MIPGEN is given FLUMIP's wrapper rather than trf itself (see
     // deployment/mipgen-trf for why). Checked here because when it is missing,
@@ -787,7 +769,30 @@ class MipgenService {
       );
     }
 
-    List<String> arg = [
+    return (
+      settings: settings,
+      args: _mipgenArguments(
+        settings: settings,
+        project: project,
+        genome: genome,
+        snp: snp,
+        options: options,
+        trfWrapper: trfWrapper,
+      ),
+    );
+  }
+
+  /// mipgen's command line for [project], from values [_prepareRun] has
+  /// already checked.
+  static List<String> _mipgenArguments({
+    required Settings settings,
+    required Project project,
+    required Genome genome,
+    required Snp? snp,
+    required ProjectOptions options,
+    required String trfWrapper,
+  }) {
+    return [
       "-regions_to_scan",
       "${settings.projectDir}/${project.folderName}/genes.bed",
       // ⚠️ Never `project.name`: see [mipgenPrefixOf].
@@ -869,8 +874,56 @@ class MipgenService {
       "-bwa_threads",
       _cappedThreads(options.bwaThreads, settings.maxBwaThreads).toString(),
     ];
+  }
 
-    return (settings: settings, args: arg);
+  /// [project]'s SNP set, or null when it has none.
+  ///
+  /// Throws, as something the user can act on, when it has one that cannot be
+  /// used for this run.
+  Future<Snp?> _usableSnpOf(Session session, Project project) async {
+    if (project.snp == null) return null;
+    final snp = await sl<GenomeService>().getSnp(session, project.snp!);
+
+    // ⚠️ Loud rather than quiet, and this is a change in behaviour. The old
+    // code simply left `-snp_file` off the command line when the paths were
+    // empty, so a project whose SNP had gone bad still ran — and produced a
+    // perfectly plausible set of MIPs designed without the masking the user
+    // asked for. Nothing about the result would have said so. Now that an SNP
+    // can fail to import or be deleted out from under a project, that failure
+    // mode is reachable in normal use, and a refusal somebody has to read is
+    // the only honest answer.
+    if (snp.status != SnpImportStatus.ready ||
+        snp.vcfPath.isEmpty ||
+        snp.tbiPath.isEmpty) {
+      session.log(
+        "Refusing to run project ${project.id}: SNP ${snp.id} is "
+        "${snp.status.name} and cannot be used.",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message:
+            'The SNP set "${snp.name}" is not usable '
+            '(${snp.status.name}). Pick another one, or none, and try again.',
+      );
+    }
+
+    // Variants on another build's coordinates mask the wrong bases, and the
+    // design would look perfectly normal. The setter refuses this pairing
+    // now, but rows written before it did can still hold one. A null genome
+    // is an SNP set from before the link existed, which boot backfills.
+    if (snp.genome != null && snp.genome != project.genome) {
+      session.log(
+        "Refusing to run project ${project.id}: SNP ${snp.id} is for genome "
+        "${snp.genome}, the project for ${project.genome}.",
+        level: LogLevel.error,
+      );
+      throw ArgumentException(
+        message:
+            'The SNP set "${snp.name}" is for a different genome build. '
+            'Pick another one, or none, and try again.',
+      );
+    }
+    return snp;
   }
 
   /// [requested] bwa threads, held to [cap] when the server sets one.
@@ -1011,9 +1064,7 @@ class MipgenService {
       // in place — and the moment the new run finished successfully the
       // project went straight back to reading "failed", with a message about
       // something that had already been fixed.
-      project.error = '';
-      project.warning = '';
-      project.completedIn = null;
+      _clearLastVerdict(project);
       project.pid = mipgenPID;
       project.cleanup = deleteExcessFiles;
       await Project.db.updateRow(session, project, columns: _launchColumns);
@@ -1094,18 +1145,18 @@ class MipgenService {
     }
   }
 
-  /// The last thing mipgen said before it stopped, or an empty string.
-  ///
-  /// Only the tail is used: mipgen echoes its whole configuration on startup,
-  /// which is a screenful of noise, and the useful part is always at the end.
-  /// Blank lines and its own progress chatter are dropped so the message is the
-  /// error rather than the last `[mipgen] feature #N`.
   /// One readable line out of an exception, for a message a person will read.
   static String _short(Object error) {
     final text = error.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
     return text.length > 200 ? '${text.substring(0, 200)}…' : text;
   }
 
+  /// The last thing mipgen said before it stopped, or an empty string.
+  ///
+  /// Only the tail is used: mipgen echoes its whole configuration on startup,
+  /// which is a screenful of noise, and the useful part is always at the end.
+  /// Blank lines and its own progress chatter are dropped so the message is the
+  /// error rather than the last `[mipgen] feature #N`.
   Future<String> _lastWordsOf(Settings settings, Project project) async {
     try {
       final log = File(
@@ -1304,7 +1355,6 @@ class MipgenService {
   Future<void> mipgenIsFinished(Session session, Project projectModel) async {
     ProjectService projectService = sl<ProjectService>();
     SettingsService settingsService = sl<SettingsService>();
-    FileService fileService = sl<FileService>();
 
     final settings = await settingsService.getSettings(session);
     session.log(
@@ -1332,89 +1382,9 @@ class MipgenService {
       // polling it, holding a run slot for good. Leftover intermediates cost
       // disk space, not a result, so this is logged rather than reported as
       // a failed design.
-      if (project.cleanup) {
-        session.log(
-          "Deleting byproducts for project ID: ${project.id}",
-          level: LogLevel.info,
-        );
-        try {
-          await fileService.deleteByproducts(session, project.id!);
-        } catch (e, stackTrace) {
-          session.log(
-            "Could not delete the byproducts of project ID: ${project.id}",
-            level: LogLevel.warning,
-            exception: e,
-            stackTrace: stackTrace,
-          );
-        }
-      }
+      await _deleteByproductsIfAsked(session, project);
 
-      var progress = await fileService.showMipsProgress(session, project.id!);
-      if (progress.isEmpty) {
-        session.log(
-          "MIP generation failed for project ID: ${project.id}",
-          level: LogLevel.warning,
-        );
-        // Say *why*, if mipgen said anything. Its last words are almost always
-        // the actual cause — a missing index, an unreadable file, a region that
-        // is not in the genome — and they used to be thrown away.
-        final reason = await _lastWordsOf(settings, project);
-        project.error = reason.isEmpty
-            ? "MIP generation failed, and mipgen said nothing about why. "
-                  "Download $mipgenLogName from this project to see what happened."
-            : "MIP generation failed: $reason";
-      } else {
-        project.size = await fileService.getDirSize(
-          "${settings.projectDir}/${project.folderName!}",
-        );
-
-        // ⚠️ A progress file is not a finished design. Ask [designProblem]
-        // before calling this a success — a run cut short leaves one behind
-        // just as a completed run does, and until this check existed the
-        // difference was invisible until somebody read their results.
-        final problem = await designProblem(
-          File(pickedMipsPathOf(settings, project)),
-          progress,
-        );
-        if (problem != null) {
-          session.log(
-            "MIP generation did not complete for project ID: ${project.id}: "
-            "$problem",
-            level: LogLevel.error,
-          );
-          // ⚠️ The advice lives here, once, rather than in each message:
-          // it is the same whichever check fired, because all four mean the
-          // run broke rather than the input being wrong.
-          project.error =
-              "$problem Generate the MIPs again; if it fails the same way, "
-              "download $mipgenLogName from this project and send it to your "
-              "administrator.";
-        } else {
-          // ⚠️ Its own try, and that is the whole point. The MIPs are on disk by
-          // now — this is decoration on top of a run that succeeded. It used to
-          // sit inside the outer catch, so a UCSC track that could not be written
-          // set `project.error` and the interface reported "MIP generation
-          // failed" for a project whose MIPs had designed perfectly well.
-          try {
-            await _generateUCSCTrack(session, project);
-          } catch (e, stackTrace) {
-            session.log(
-              "Could not generate the UCSC track for project ID: ${project.id}",
-              level: LogLevel.warning,
-              exception: e,
-              stackTrace: stackTrace,
-            );
-            project.warning =
-                "The MIPs were designed, but the UCSC track could not be built: "
-                "${_short(e)}";
-          }
-
-          session.log(
-            "MIP generation finished for project ID: ${project.id}",
-            level: LogLevel.info,
-          );
-        }
-      }
+      await _recordOutcome(session, settings, project);
     } catch (e, stackTrace) {
       session.log(
         "Error finalizing MIP generation for project ID: ${project.id}: $e",
@@ -1472,6 +1442,110 @@ class MipgenService {
         stackTrace: stackTrace,
       );
     }
+  }
+
+  /// Deletes [project]'s intermediate files when its run asked for that.
+  ///
+  /// Never throws: a failure is logged, because leftover intermediates cost
+  /// disk space, not a result.
+  Future<void> _deleteByproductsIfAsked(
+    Session session,
+    Project project,
+  ) async {
+    if (!project.cleanup) return;
+    session.log(
+      "Deleting byproducts for project ID: ${project.id}",
+      level: LogLevel.info,
+    );
+    try {
+      await sl<FileService>().deleteByproducts(session, project.id!);
+    } catch (e, stackTrace) {
+      session.log(
+        "Could not delete the byproducts of project ID: ${project.id}",
+        level: LogLevel.warning,
+        exception: e,
+        stackTrace: stackTrace,
+      );
+    }
+  }
+
+  /// Judges how [project]'s run ended from what it left on disk, and records
+  /// the verdict on [project] in memory: `error` when it failed, otherwise
+  /// `size`, and `warning` when only the UCSC track could not be built.
+  Future<void> _recordOutcome(
+    Session session,
+    Settings settings,
+    Project project,
+  ) async {
+    FileService fileService = sl<FileService>();
+    var progress = await fileService.showMipsProgress(session, project.id!);
+    if (progress.isEmpty) {
+      session.log(
+        "MIP generation failed for project ID: ${project.id}",
+        level: LogLevel.warning,
+      );
+      // Say *why*, if mipgen said anything. Its last words are almost always
+      // the actual cause — a missing index, an unreadable file, a region that
+      // is not in the genome — and they used to be thrown away.
+      final reason = await _lastWordsOf(settings, project);
+      project.error = reason.isEmpty
+          ? "MIP generation failed, and mipgen said nothing about why. "
+                "Download $mipgenLogName from this project to see what happened."
+          : "MIP generation failed: $reason";
+      return;
+    }
+
+    project.size = await fileService.getDirSize(
+      "${settings.projectDir}/${project.folderName!}",
+    );
+
+    // ⚠️ A progress file is not a finished design. Ask [designProblem]
+    // before calling this a success — a run cut short leaves one behind
+    // just as a completed run does, and until this check existed the
+    // difference was invisible until somebody read their results.
+    final problem = await designProblem(
+      File(pickedMipsPathOf(settings, project)),
+      progress,
+    );
+    if (problem != null) {
+      session.log(
+        "MIP generation did not complete for project ID: ${project.id}: "
+        "$problem",
+        level: LogLevel.error,
+      );
+      // ⚠️ The advice lives here, once, rather than in each message:
+      // it is the same whichever check fired, because all four mean the
+      // run broke rather than the input being wrong.
+      project.error =
+          "$problem Generate the MIPs again; if it fails the same way, "
+          "download $mipgenLogName from this project and send it to your "
+          "administrator.";
+      return;
+    }
+
+    // ⚠️ Its own try, and that is the whole point. The MIPs are on disk by
+    // now — this is decoration on top of a run that succeeded. It used to
+    // sit inside the outer catch, so a UCSC track that could not be written
+    // set `project.error` and the interface reported "MIP generation
+    // failed" for a project whose MIPs had designed perfectly well.
+    try {
+      await _generateUCSCTrack(session, project);
+    } catch (e, stackTrace) {
+      session.log(
+        "Could not generate the UCSC track for project ID: ${project.id}",
+        level: LogLevel.warning,
+        exception: e,
+        stackTrace: stackTrace,
+      );
+      project.warning =
+          "The MIPs were designed, but the UCSC track could not be built: "
+          "${_short(e)}";
+    }
+
+    session.log(
+      "MIP generation finished for project ID: ${project.id}",
+      level: LogLevel.info,
+    );
   }
 
   /// Writes the UCSC track for [project]'s design, in-process.

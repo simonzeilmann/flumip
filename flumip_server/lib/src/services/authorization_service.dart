@@ -34,25 +34,11 @@ class AuthorizationService {
   /// and the fail-open policy applies. Failing closed here would be worse than
   /// in the endpoint gate — it would make a half-initialised server look like it
   /// had lost every project.
-  bool get isEnforcing {
-    if (!sl.isRegistered<AuthRuntime>()) return false;
-    try {
-      return sl<AuthRuntime>().isEnforcing;
-    } catch (_) {
-      return false;
-    }
-  }
+  bool get isEnforcing => signInIsEnforcing();
 
   /// Whether this is a public instance. Same refusal to throw as [isEnforcing];
   /// an unavailable runtime means "not public", which is the internal default.
-  bool get isPublic {
-    if (!sl.isRegistered<AuthRuntime>()) return false;
-    try {
-      return sl<AuthRuntime>().config.publicMode;
-    } catch (_) {
-      return false;
-    }
-  }
+  bool get isPublic => askAuthRuntime((runtime) => runtime.config.publicMode);
 
   /// Resolves who is making this request.
   ///
@@ -65,7 +51,7 @@ class AuthorizationService {
       final info = session.authenticated;
       if (info == null) return Principal.anonymous;
 
-      final isAdmin = info.scopes.contains(adminScope);
+      final isAdmin = isAdminSession(session);
       final authSessionId = int.tryParse(info.authId);
       if (authSessionId == null) {
         // Should not happen — the handler always sets authId to an AuthSession
@@ -427,9 +413,7 @@ class AuthorizationService {
       // administrators is a configuration fact, and the caller — who may well
       // be an administrator everywhere else — can do nothing with it. It is in
       // the log immediately above, which is where somebody can act on it.
-      throw ProjectAccessDeniedException(
-        message: 'This action is restricted to administrators.',
-      );
+      throw ProjectAccessDeniedException(message: _adminOnlyMessage);
     }
 
     final who = await principal(session);
@@ -439,10 +423,12 @@ class AuthorizationService {
       'Refused an admin-only operation for $who',
       level: LogLevel.warning,
     );
-    throw ProjectAccessDeniedException(
-      message: 'This action is restricted to administrators.',
-    );
+    throw ProjectAccessDeniedException(message: _adminOnlyMessage);
   }
+
+  /// What [requireAdmin] refuses with, whatever the reason.
+  static const _adminOnlyMessage =
+      'This action is restricted to administrators.';
 
   /// Refuses a guest on a public instance.
   ///

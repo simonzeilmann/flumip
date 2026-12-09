@@ -3,7 +3,6 @@ import 'dart:async';
 import 'package:flumip_client/flumip_client.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart';
 
 import '../auth/auth_controller.dart';
 import '../format.dart';
@@ -460,29 +459,7 @@ class _ProjectTileState extends State<ProjectTile> {
             minLines: 1,
             maxLines: 2,
           );
-    final facts = <Widget>[
-      // What this project is doing, without having to open it.
-      ProjectStatePill(state: ProjectState.of(project)),
-      Text(DateFormat('dd.MM.yyyy').format(project.created)),
-      if (project.keptIndefinitely && _serverConfig.projectRetention != null)
-        const Tooltip(
-          message: 'Kept indefinitely by an administrator',
-          child: Icon(Icons.all_inclusive, size: 16),
-        ),
-      if (deletion != null)
-        Tooltip(
-          message: 'Kept until the end of this day',
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            spacing: 4,
-            children: [
-              const Icon(Icons.auto_delete_outlined, size: 16),
-              Text(DateFormat('dd.MM.yyyy').format(lastDayKept(deletion))),
-            ],
-          ),
-        ),
-      Text(formatBytes(project.size)),
-    ];
+    final facts = _facts(project, deletion);
     final delete = IconButton(
       icon: const Icon(Icons.delete),
       tooltip: 'Delete project',
@@ -531,6 +508,32 @@ class _ProjectTileState extends State<ProjectTile> {
       },
     );
   }
+
+  /// The collapsed row's facts: state, creation date, how long it is kept,
+  /// and size.
+  List<Widget> _facts(Project project, DateTime? deletion) => [
+    // What this project is doing, without having to open it.
+    ProjectStatePill(state: ProjectState.of(project)),
+    Text(formatDay(project.created)),
+    if (project.keptIndefinitely && _serverConfig.projectRetention != null)
+      const Tooltip(
+        message: 'Kept indefinitely by an administrator',
+        child: Icon(Icons.all_inclusive, size: 16),
+      ),
+    if (deletion != null)
+      Tooltip(
+        message: 'Kept until the end of this day',
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          spacing: 4,
+          children: [
+            const Icon(Icons.auto_delete_outlined, size: 16),
+            Text(formatDay(lastDayKept(deletion))),
+          ],
+        ),
+      ),
+    Text(formatBytes(project.size)),
+  ];
 
   Widget _inputs() => ProjectInputsColumn(
     project: _controller.project,
@@ -626,7 +629,7 @@ class _ProjectLifetimeRow extends StatelessWidget {
           if (deletion != null) ...[
             Text(
               'Kept until the end of '
-              '${DateFormat('dd.MM.yyyy').format(lastDayKept(deletion))}, '
+              '${formatDay(lastDayKept(deletion))}, '
               'then deleted automatically.',
               style: context.text.bodySmall,
             ),

@@ -183,13 +183,14 @@ class _SearchDialogState extends State<SearchDialog> {
           dense: true,
           leading: Icon(icon, size: 20),
           title: Text(hit.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-          subtitle: _subtitleOf(hit) == null
-              ? null
-              : Text(
-                  _subtitleOf(hit)!,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
+          subtitle: switch (_subtitleOf(hit)) {
+            final subtitle? => Text(
+              subtitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            null => null,
+          },
           onTap: () => _open(hit),
         ),
     ];
@@ -205,11 +206,6 @@ class _SearchDialogState extends State<SearchDialog> {
 
   Widget _note(String message) => Padding(
     padding: const EdgeInsets.symmetric(vertical: 16),
-    child: Text(
-      message,
-      style: context.text.bodySmall?.copyWith(
-        color: context.colours.onSurfaceVariant,
-      ),
-    ),
+    child: Text(message, style: context.mutedSmall),
   );
 }

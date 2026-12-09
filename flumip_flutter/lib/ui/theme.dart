@@ -130,4 +130,9 @@ extension ThemeAccess on BuildContext {
   /// harder than it needs to be.
   TextStyle get mono =>
       (text.bodyMedium ?? const TextStyle()).copyWith(fontFamily: 'monospace');
+
+  /// Small grey supporting text: `bodySmall` in `onSurfaceVariant`. For the
+  /// line under a heading, an "as of" stamp, an empty-list note.
+  TextStyle? get mutedSmall =>
+      text.bodySmall?.copyWith(color: colours.onSurfaceVariant);
 }

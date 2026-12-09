@@ -112,8 +112,8 @@ String resolveSiteUrl() {
 bool uploadsAreSameOrigin(Uri pageUrl, String siteUrl) {
   final site = Uri.tryParse(siteUrl);
   if (site == null) return false;
-  return _originOrNull(site) != null &&
-      _originOrNull(site) == _originOrNull(pageUrl);
+  final siteOrigin = _originOrNull(site);
+  return siteOrigin != null && siteOrigin == _originOrNull(pageUrl);
 }
 
 String? _originOrNull(Uri url) {

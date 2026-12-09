@@ -9,7 +9,6 @@ import 'package:flumip_server/src/services/project_service.dart';
 import 'package:serverpod/protocol.dart';
 import 'package:serverpod/server.dart';
 
-/// Service class for handling process-related operations.
 /// How long a system utility that answers immediately is given before it is
 /// treated as wedged. `ps`, `pgrep` and `kill` all return in milliseconds.
 const quickToolTimeout = Duration(seconds: 10);
@@ -21,6 +20,7 @@ const _maxTreeDepth = 8;
 /// How many descendants it will collect before giving up and killing those.
 const _maxTreeSize = 200;
 
+/// Service class for handling process-related operations.
 class ProcessService {
   ProcessService();
 
@@ -89,15 +89,15 @@ class ProcessService {
     return false;
   }
 
-  /// Checks if the BWA index process is running for the specified gene.
+  /// Checks if the BWA index process is running for the specified genome.
   ///
-  /// Throws an [ArgumentError] if the gene ID does not exist.
+  /// Throws an [ArgumentError] if the genome ID does not exist.
   ///
   /// Same identity rule as [checkIfMipgenProcessIsRunning]: the stored pid only
   /// counts while it is still `bwa index` on this genome's FASTA ([isIndexRunOf]).
   ///
   /// \param session The current session.
-  /// \param geneModel The gene model to check.
+  /// \param genomeModel The genome model to check.
   /// \returns A boolean indicating whether the BWA process is running.
   Future<bool> checkIfIndexProcessIsRunning(
     Session session,
@@ -222,7 +222,6 @@ class ProcessService {
       "Getting process PID for process name: $processName",
       level: LogLevel.info,
     );
-    int processPID = 0;
 
     var process = await sl<ProcessRunner>().run("pgrep", [
       "--list-full",
@@ -230,7 +229,7 @@ class ProcessService {
     ], timeout: quickToolTimeout);
     if (process.exitCode == 1) {
       session.log("Process is not running", level: LogLevel.info);
-      return processPID;
+      return 0;
     }
     if (process.exitCode > 1) {
       session.log(
@@ -241,21 +240,18 @@ class ProcessService {
         'Failed to run pgrep for process "$processName": '
         'exited with code ${process.exitCode}: ${process.stderr}',
       );
-    } else {
-      var lines = process.stdout.split("\n");
-      for (var line in lines) {
-        if (line.contains(processSearch)) {
-          processPID = int.parse(line.split(" ")[0]);
-          session.log(
-            "Found PID $processPID for process name: $processName",
-            level: LogLevel.info,
-          );
-          break;
-        }
-      }
     }
 
-    return processPID;
+    for (var line in process.stdout.split("\n")) {
+      if (!line.contains(processSearch)) continue;
+      final processPID = int.parse(line.split(" ")[0]);
+      session.log(
+        "Found PID $processPID for process name: $processName",
+        level: LogLevel.info,
+      );
+      return processPID;
+    }
+    return 0;
   }
 
   /// Kills [pid] **and everything it started**.

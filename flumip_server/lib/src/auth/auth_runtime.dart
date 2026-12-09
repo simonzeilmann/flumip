@@ -11,6 +11,26 @@ import 'package:flumip_server/src/services/settings_service.dart';
 import 'package:flumip_server/src/services/snp_service.dart';
 import 'package:serverpod/serverpod.dart';
 
+/// [question] put to the registered [AuthRuntime], or false when none is
+/// registered or answering throws.
+///
+/// For the callers that must never throw on the way to the runtime; each says
+/// why at its own call site. Either failure means the process is not fully set
+/// up, and the fail-open policy applies.
+bool askAuthRuntime(bool Function(AuthRuntime runtime) question) {
+  if (!sl.isRegistered<AuthRuntime>()) return false;
+  try {
+    return question(sl<AuthRuntime>());
+  } catch (_) {
+    return false;
+  }
+}
+
+/// Whether sign-in is being enforced: [AuthRuntime.isEnforcing], answering
+/// false rather than throwing when the runtime is missing or fails. See
+/// [askAuthRuntime].
+bool signInIsEnforcing() => askAuthRuntime((runtime) => runtime.isEnforcing);
+
 /// The in-memory view of the authentication configuration.
 ///
 /// It exists because [Endpoint.requireLogin] is a *synchronous* getter that
@@ -142,6 +162,60 @@ class AuthRuntime {
   /// mode here degrades instead — and degrades **closed** when the server was
   /// enforcing; see [isEnforcing].
   Future<void> refresh(Session session) async {
+    final settings = await _readSettings(session);
+
+    // ⚠️ After a successful read, a failed one keeps [_config] as it was.
+    // Resolving from the environment alone would switch sign-in and public mode
+    // off on every install that configured them in Settings.
+    if (settings != null || !_settingsRead) {
+      _config = _resolve(session, settings);
+    }
+
+    if (settings != null) {
+      await _endGuestSessionsIfNotPublic(session);
+    }
+
+    if (!_config.wantsSignIn) {
+      // Nothing to probe, and probing anyway would log warnings about an
+      // unconfigured provider on every tick of an install that never wanted
+      // authentication in the first place.
+      _discovery = null;
+      _discoveryIssuer = null;
+      _discoveryError = null;
+      _enforceWithoutDiscovery = false;
+      return;
+    }
+
+    if (!_config.isComplete) {
+      final missing = _missingFields().join(', ');
+      _discovery = null;
+      _discoveryIssuer = null;
+      _enforceWithoutDiscovery = false;
+      _discoveryError = 'Incomplete configuration: $missing not set.';
+      session.log(
+        _config.publicMode
+            // Guests are unaffected — public mode enforces on its own — but
+            // nobody can sign in as an administrator, and with the settings
+            // password refused that leaves the Settings tab unreachable.
+            ? 'Public mode is on but single sign-on is not fully configured '
+                  '($missing missing), so no administrator can sign in. Set '
+                  '${AuthEnv.publicMode}=false to get back into Settings.'
+            : 'Authentication is switched on but not fully configured '
+                  '($missing missing), so it is not being enforced and the '
+                  'server stays reachable without signing in. '
+                  'Finish the configuration in Settings, or set '
+                  '${AuthEnv.strict}=true to refuse requests instead.',
+        level: LogLevel.warning,
+      );
+      return;
+    }
+
+    await _discover(session);
+  }
+
+  /// Reads the settings, or null when that fails, and records which of the
+  /// two happened for [isEnforcing]. Never throws.
+  Future<Settings?> _readSettings(Session session) async {
     Settings? settings;
     try {
       settings = await sl<SettingsService>().getSettings(session);
@@ -167,60 +241,13 @@ class AuthRuntime {
     } else if (!_settingsRead) {
       _settingsUnreadable = true;
     }
+    return settings;
+  }
 
-    // ⚠️ After a successful read, a failed one keeps [_config] as it was.
-    // Resolving from the environment alone would switch sign-in and public mode
-    // off on every install that configured them in Settings.
-    if (settings != null || !_settingsRead) {
-      _config = AuthConfig.resolve(
-        settings: settings,
-        env: environment,
-        clientSecret: _configuredClientSecret(),
-        serverpodConfig: session.server.serverpod.config,
-      );
-    }
-
-    if (settings != null) {
-      await _endGuestSessionsIfNotPublic(session);
-    }
-
-    if (!_config.wantsSignIn) {
-      // Nothing to probe, and probing anyway would log warnings about an
-      // unconfigured provider on every tick of an install that never wanted
-      // authentication in the first place.
-      _discovery = null;
-      _discoveryIssuer = null;
-      _discoveryError = null;
-      _enforceWithoutDiscovery = false;
-      return;
-    }
-
-    if (!_config.isComplete) {
-      _discovery = null;
-      _discoveryIssuer = null;
-      _enforceWithoutDiscovery = false;
-      _discoveryError =
-          'Incomplete configuration: '
-          '${_missingFields().join(', ')} not set.';
-      session.log(
-        _config.publicMode
-            // Guests are unaffected — public mode enforces on its own — but
-            // nobody can sign in as an administrator, and with the settings
-            // password refused that leaves the Settings tab unreachable.
-            ? 'Public mode is on but single sign-on is not fully configured '
-                  '(${_missingFields().join(', ')} missing), so no '
-                  'administrator can sign in. Set ${AuthEnv.publicMode}=false '
-                  'to get back into Settings.'
-            : 'Authentication is switched on but not fully configured '
-                  '(${_missingFields().join(', ')} missing), so it is not being '
-                  'enforced and the server stays reachable without signing in. '
-                  'Finish the configuration in Settings, or set '
-                  '${AuthEnv.strict}=true to refuse requests instead.',
-        level: LogLevel.warning,
-      );
-      return;
-    }
-
+  /// Fetches the discovery document for the configured issuer, keeping the
+  /// cached one through an outage and deciding whether to enforce without one.
+  /// Never throws.
+  Future<void> _discover(Session session) async {
     // A document cached for another issuer says nothing about this one, and
     // using it would send sign-ins to the old provider's endpoints.
     if (_discoveryIssuer != _config.issuer) {
@@ -280,7 +307,7 @@ class AuthRuntime {
   /// the path that did not: `FLUMIP_PUBLIC_MODE=false` and a restart, which
   /// docs/public-instance.md offers as the way back for an administrator who
   /// cannot sign in. Guest cookies are refused outside public mode either way
-  /// (`AuthService._sessionForCookie`); this removes the rows behind them, so
+  /// (`AuthService.sessionForCookie`); this removes the rows behind them, so
   /// switching public mode back on later does not revive them.
   ///
   /// Only after a successful read of the settings — a configuration resolved
@@ -388,10 +415,6 @@ class AuthRuntime {
     if (_config.clientSecret.isEmpty) 'client secret',
   ];
 
-  /// The secret from Serverpod's password mechanism, if configured.
-  ///
-  /// `loadCustomPasswords` in `server.dart` registers the alias, which reads
-  /// [AuthEnv.clientSecret] and falls back to `config/passwords.yaml`.
   /// The configuration [settings] would resolve to if they were stored, with
   /// the environment and the client secret as they are now.
   ///
@@ -399,6 +422,11 @@ class AuthRuntime {
   /// stored [Settings.oidcClientSecret] where that is meant to count: it is
   /// `serverOnly`, so one that came from the app has none.
   AuthConfig resolveFor(Session session, Settings settings) =>
+      _resolve(session, settings);
+
+  /// [AuthConfig.resolve] with the environment and the client secret as they
+  /// are now. [settings] is null when they could not be read.
+  AuthConfig _resolve(Session session, Settings? settings) =>
       AuthConfig.resolve(
         settings: settings,
         env: environment,
@@ -406,6 +434,10 @@ class AuthRuntime {
         serverpodConfig: session.server.serverpod.config,
       );
 
+  /// The secret from Serverpod's password mechanism, if configured.
+  ///
+  /// `loadCustomPasswords` in `server.dart` registers the alias, which reads
+  /// [AuthEnv.clientSecret] and falls back to `config/passwords.yaml`.
   String? _configuredClientSecret() {
     try {
       return Serverpod.instance.getPassword('oidcClientSecret');

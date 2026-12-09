@@ -171,11 +171,7 @@ class GenomeController extends ChangeNotifier {
     try {
       final genome = await _loadGenome(genomeId);
       if (selection != _selection) return;
-      _selectedGenome = genome;
-      _detailError = null;
-      _failures = 0;
-      _notify();
-      _rearm();
+      _show(genome);
     } catch (e) {
       if (selection != _selection) return;
       _detailError = describeError(e);
@@ -230,11 +226,7 @@ class GenomeController extends ChangeNotifier {
       if (selection != _selection) return;
       // The user started a change while this was in flight; theirs wins.
       if (_mutating) return;
-      _detailError = null;
-      _failures = 0;
-      _selectedGenome = genome;
-      _notify();
-      _rearm();
+      _show(genome);
     } catch (e) {
       if (selection != _selection) return;
       _failures++;
@@ -254,6 +246,16 @@ class GenomeController extends ChangeNotifier {
         _rearm();
       }
     }
+  }
+
+  /// Puts a freshly read [genome] in the pane, clears the error an earlier read
+  /// left, and schedules the next read.
+  void _show(Genome genome) {
+    _selectedGenome = genome;
+    _detailError = null;
+    _failures = 0;
+    _notify();
+    _rearm();
   }
 
   /// Schedules the next read of the selected genome, or stops.
@@ -283,10 +285,10 @@ class GenomeController extends ChangeNotifier {
   }
 
   Future<void> indexGenome() =>
-      _mutate((id) => _indexGenome(id), 'Could not start indexing');
+      _mutate(_indexGenome, 'Could not start indexing');
 
   Future<void> deleteIndex() =>
-      _mutate((id) => _deleteIndex(id), 'Could not delete the index');
+      _mutate(_deleteIndex, 'Could not delete the index');
 
   /// Runs a change against the selected genome, then re-reads it.
   ///

@@ -106,46 +106,23 @@ List<(String, String)> _facts(ProjectMailDetails d) {
   ];
 }
 
-String buildTextBody(ProjectMailDetails d) {
-  final lines = <String>[
-    if (d.failed)
-      'MIP generation for "${d.projectName}" failed.'
-    else
-      'MIP generation for "${d.projectName}" finished successfully.',
+String buildTextBody(ProjectMailDetails d) => [
+  if (d.failed)
+    'MIP generation for "${d.projectName}" failed.'
+  else
+    'MIP generation for "${d.projectName}" finished successfully.',
+  '',
+  ..._factLines(_facts(d)),
+  if (d.failed) ...[
     '',
-  ];
-
-  final facts = _facts(d);
-  final width = facts.map((f) => f.$1.length).reduce((a, b) => a > b ? a : b);
-  for (final (label, value) in facts) {
-    lines.add('  ${label.padRight(width)}  $value');
-  }
-
-  if (d.failed) {
-    lines
-      ..add('')
-      ..add('Error')
-      ..add('  ${d.error.isEmpty ? 'No error message was recorded.' : d.error}')
-      ..add('')
-      ..add(
-        'The project is still there, with its settings intact — open it in '
+    'Error',
+    '  ${_errorText(d)}',
+    '',
+    'The project is still there, with its settings intact — open it in '
         'FLUMIP to check the configuration and start again.',
-      );
-  }
-
-  if (d.siteUrl != null) {
-    lines
-      ..add('')
-      ..add('Open FLUMIP: ${d.siteUrl}');
-  }
-
-  lines
-    ..add('')
-    ..add('—')
-    ..add(projectFooter);
-
-  return lines.join('\n');
-}
+  ],
+  ..._closingLines(d.siteUrl, projectFooter),
+].join('\n');
 
 String buildHtmlBody(ProjectMailDetails d) {
   final accent = d.failed ? colourFailure : colourSuccess;
@@ -158,7 +135,7 @@ String buildHtmlBody(ProjectMailDetails d) {
             '''text-transform:uppercase;letter-spacing:.4px;">Error</div>
         <div style="margin-top:6px;color:#202124;font-size:14px;'''
             '''font-family:ui-monospace,SFMono-Regular,Menlo,monospace;'''
-            '''word-break:break-word;">${_escape(d.error.isEmpty ? 'No error message was recorded.' : d.error)}</div>
+            '''word-break:break-word;">${_escape(_errorText(d))}</div>
       </div>
       <p style="margin:16px 0 0;color:#5f6368;font-size:14px;line-height:1.5;">
         The project is still there, with its settings intact — open it in FLUMIP
@@ -223,36 +200,15 @@ List<(String, String)> _testFacts(TestMailDetails d) => [
 
 String buildTestSubject() => 'FLUMIP test email';
 
-String buildTestTextBody(TestMailDetails d) {
-  final lines = <String>[
-    'This is a test email from FLUMIP. If you received it, the SMTP '
-        'configuration works.',
-    '',
-  ];
-
-  final facts = _testFacts(d);
-  final width = facts.map((f) => f.$1.length).reduce((a, b) => a > b ? a : b);
-  for (final (label, value) in facts) {
-    lines.add('  ${label.padRight(width)}  $value');
-  }
-
-  lines
-    ..add('')
-    ..add('Project notifications are sent with this same layout.');
-
-  if (d.siteUrl != null) {
-    lines
-      ..add('')
-      ..add('Open FLUMIP: ${d.siteUrl}');
-  }
-
-  lines
-    ..add('')
-    ..add('—')
-    ..add(testFooter);
-
-  return lines.join('\n');
-}
+String buildTestTextBody(TestMailDetails d) => [
+  'This is a test email from FLUMIP. If you received it, the SMTP '
+      'configuration works.',
+  '',
+  ..._factLines(_testFacts(d)),
+  '',
+  'Project notifications are sent with this same layout.',
+  ..._closingLines(d.siteUrl, testFooter),
+].join('\n');
 
 String buildTestHtmlBody(TestMailDetails d) => _document(
   accent: colourNeutral,
@@ -289,6 +245,28 @@ const projectFooter =
 const testFooter =
     'This message was sent because an administrator used '
     '"Send test email" in the FLUMIP settings.';
+
+/// What the failure mail says went wrong, never blank.
+String _errorText(ProjectMailDetails d) =>
+    d.error.isEmpty ? 'No error message was recorded.' : d.error;
+
+/// The plain-text rendering of a label/value table: indented, with the values
+/// lined up in one column.
+List<String> _factLines(List<(String, String)> facts) {
+  final width = facts.map((f) => f.$1.length).reduce((a, b) => a > b ? a : b);
+  return [
+    for (final (label, value) in facts) '  ${label.padRight(width)}  $value',
+  ];
+}
+
+/// The end of every plain-text message: the link back, when there is one, and
+/// the [footer] below a rule.
+List<String> _closingLines(String? siteUrl, String footer) => [
+  if (siteUrl != null) ...['', 'Open FLUMIP: $siteUrl'],
+  '',
+  '—',
+  footer,
+];
 
 /// A label/value table, escaped.
 String _rowsHtml(List<(String, String)> facts) {

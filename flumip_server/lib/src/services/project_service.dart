@@ -95,14 +95,24 @@ class ProjectService {
   /// \throws [FileNotFoundException] if the project is not found.
   Future<Project> getProject(Session session, int id) async {
     session.log("Retrieving project with ID: $id", level: LogLevel.info);
-    var project = await Project.db.findById(session, id);
+    final project = await _findProject(session, id);
+    session.log("Project retrieved with ID: $id", level: LogLevel.info);
+    return project;
+  }
+
+  /// The project row with [id], or a [FlumipFileNotFoundException] saying it no
+  /// longer exists.
+  ///
+  /// [getProject] without its two info log lines, for the methods here that
+  /// read the row before changing it.
+  Future<Project> _findProject(Session session, int id) async {
+    final project = await Project.db.findById(session, id);
     if (project == null) {
       session.log("Project not found with ID: $id", level: LogLevel.error);
       throw FlumipFileNotFoundException(
         message: 'This project no longer exists.',
       );
     }
-    session.log("Project retrieved with ID: $id", level: LogLevel.info);
     return project;
   }
 
@@ -491,13 +501,7 @@ class ProjectService {
     ProcessService processService = sl<ProcessService>();
 
     session.log("Deleting project with ID: $id", level: LogLevel.info);
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final project = await _findProject(session, id);
 
     // Stop the run before the row goes, while the pid is still meaningful.
     // Best-effort: a process that has already exited must not stop a deletion.
@@ -529,12 +533,12 @@ class ProjectService {
     //
     // The concrete case: `Directory.delete` throws `PathNotFoundException` for a
     // path that is not there, and a project can legitimately have no directory.
-    // `createProject` inserts the row *before* creating the folder, with a
-    // non-recursive `create()` — so if `projectDir` itself does not exist, the
-    // row is committed and the directory never appears. The same state follows
-    // from `projectDir` being repointed, or the folder being cleared out by
-    // hand. Any of those made deleting the project report a failure while
-    // having entirely succeeded.
+    // `createProject` used to insert the row *before* creating the folder, with
+    // a non-recursive `create()` — so if `projectDir` itself did not exist, the
+    // row was committed and the directory never appeared; rows made that way
+    // can still exist. The same state follows from `projectDir` being
+    // repointed, or the folder being cleared out by hand. Any of those made
+    // deleting the project report a failure while having entirely succeeded.
     final folderName = project.folderName;
     if (folderName != null && folderName.isNotEmpty) {
       final settings = await SettingsService().getSettings(session);
@@ -581,13 +585,7 @@ class ProjectService {
   /// \throws [ArgumentException] if the gene is empty or contains invalid characters.
   Future<void> addGeneToProject(Session session, int id, String gene) async {
     session.log("Adding gene to project with ID: $id", level: LogLevel.info);
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final project = await _findProject(session, id);
     // ⚠️ Normalised *before* the duplicate check, which is the whole bug this
     // replaced: the check read the string as typed while the list stores it
     // upper-cased, so `contains('myh11')` never matched the `MYH11` already
@@ -644,38 +642,28 @@ class ProjectService {
       "Removing gene from project with ID: $id",
       level: LogLevel.info,
     );
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
+    final project = await _findProject(session, id);
+    if (project.genes == null) {
+      session.log("Project does not have any genes", level: LogLevel.error);
+      // ⚠️ A typed exception, not a bare `Exception`. `describeError` has no
+      // case for the latter, so it reached the user as
+      // "Exception: Project does not have any genes" — the class name
+      // included.
       throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    } else {
-      if (project.genes == null) {
-        session.log("Project does not have any genes", level: LogLevel.error);
-        // ⚠️ A typed exception, not a bare `Exception`. `describeError` has no
-        // case for the latter, so it reached the user as
-        // "Exception: Project does not have any genes" — the class name
-        // included.
-        throw FlumipFileNotFoundException(
-          message: 'This gene is not on this project.',
-        );
-      }
-      // Normalised the way [addGeneToProject] stores it, so `brca1` removes the
-      // `BRCA1` that adding `brca1` put there. A gene that is not on the list
-      // is refused rather than reported as removed.
-      if (!project.genes!.remove(gene.trim().toUpperCase())) {
-        session.log("Gene is not on project $id", level: LogLevel.error);
-        throw FlumipFileNotFoundException(
-          message: 'This gene is not on this project.',
-        );
-      }
-      await Project.db.updateRow(session, project, columns: (t) => [t.genes]);
-      session.log(
-        "Gene removed from project with ID: $id",
-        level: LogLevel.info,
+        message: 'This gene is not on this project.',
       );
     }
+    // Normalised the way [addGeneToProject] stores it, so `brca1` removes the
+    // `BRCA1` that adding `brca1` put there. A gene that is not on the list
+    // is refused rather than reported as removed.
+    if (!project.genes!.remove(gene.trim().toUpperCase())) {
+      session.log("Gene is not on project $id", level: LogLevel.error);
+      throw FlumipFileNotFoundException(
+        message: 'This gene is not on this project.',
+      );
+    }
+    await Project.db.updateRow(session, project, columns: (t) => [t.genes]);
+    session.log("Gene removed from project with ID: $id", level: LogLevel.info);
   }
 
   /// Adds multiple genes to a project.
@@ -694,25 +682,17 @@ class ProjectService {
       "Adding multiple genes to project with ID: $id",
       level: LogLevel.info,
     );
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    } else {
-      // Same normalisation as [addGeneToProject], for the same reason. This
-      // replaces the whole list rather than appending, so without it a bulk
-      // write could seed mixed case that the single-gene duplicate check would
-      // then never catch.
-      final normalised = _normaliseGenes(session, genes);
-      project.genes = normalised;
-      await Project.db.updateRow(session, project, columns: (t) => [t.genes]);
-      session.log(
-        "Multiple genes added to project with ID: $id",
-        level: LogLevel.info,
-      );
-    }
+    final project = await _findProject(session, id);
+    // Same normalisation as [addGeneToProject], for the same reason. This
+    // replaces the whole list rather than appending, so without it a bulk
+    // write could seed mixed case that the single-gene duplicate check would
+    // then never catch.
+    project.genes = _normaliseGenes(session, genes);
+    await Project.db.updateRow(session, project, columns: (t) => [t.genes]);
+    session.log(
+      "Multiple genes added to project with ID: $id",
+      level: LogLevel.info,
+    );
   }
 
   /// Pushes a project's automatic deletion back by one retention window, up to
@@ -974,13 +954,7 @@ class ProjectService {
   /// The caller is responsible for the access check; this is reached through
   /// `FileEndpoint.getUcscTrackToken`, which does it.
   Future<String> ensureTrackToken(Session session, int id) async {
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final project = await _findProject(session, id);
 
     final existing = project.trackToken;
     if (existing != null && existing.isNotEmpty) return existing;
@@ -1067,13 +1041,7 @@ class ProjectService {
   /// \throws [FileNotFoundException] if the project or genome is not found.
   /// \throws [ArgumentException] if the project is running or queued.
   Future<void> setGenomeById(Session session, int id, int geneId) async {
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final project = await _findProject(session, id);
     await _requireGenome(session, geneId);
     if (project.genome == geneId) return;
 
@@ -1123,21 +1091,9 @@ class ProjectService {
   /// \throws [FlumipFileNotFoundException] if the project or SNP is not found.
   /// \throws [ArgumentException] if the SNP is for another genome or not ready.
   Future<void> setSnpById(Session session, int id, int? snpId) async {
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
-
-    if (snpId == null) {
-      project.snp = null;
-      await Project.db.updateRow(session, project, columns: (t) => [t.snp]);
-      return;
-    }
-
-    await _requireUsableSnp(session, snpId, project.genome);
+    final project = await _findProject(session, id);
+    // Clearing needs no check: there is nothing left to be unusable.
+    if (snpId != null) await _requireUsableSnp(session, snpId, project.genome);
 
     project.snp = snpId;
     await Project.db.updateRow(session, project, columns: (t) => [t.snp]);
@@ -1162,13 +1118,7 @@ class ProjectService {
   /// endpoint, like every other rule in this codebase. Guarding here would also
   /// stop the unauthenticated future calls that legitimately write projects.
   Future<void> setOwner(Session session, int id, int? ownerId) async {
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final project = await _findProject(session, id);
 
     FlumipUser? user;
     if (ownerId != null) {
@@ -1241,13 +1191,7 @@ class ProjectService {
     int id,
     String? department,
   ) async {
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final project = await _findProject(session, id);
 
     final wanted = department?.trim();
     if (wanted != null && wanted.isNotEmpty) {
@@ -1319,13 +1263,7 @@ class ProjectService {
     int id,
     bool enabled,
   ) async {
-    var project = await Project.db.findById(session, id);
-    if (project == null) {
-      session.log("Project not found with ID: $id", level: LogLevel.error);
-      throw FlumipFileNotFoundException(
-        message: 'This project no longer exists.',
-      );
-    }
+    final project = await _findProject(session, id);
     project.emailNotification = enabled;
     await Project.db.updateRow(
       session,

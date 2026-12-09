@@ -153,11 +153,7 @@ class ProjectInputsColumn extends StatelessWidget {
       return Text(name);
     }
     if (snpsForGenome == null) {
-      return const SizedBox(
-        height: 20,
-        width: 20,
-        child: CircularProgressIndicator(strokeWidth: 2),
-      );
+      return _smallSpinner;
     }
     return SnpSelector(
       snps: snpsForGenome!,
@@ -232,11 +228,7 @@ class SnpSelector extends StatelessWidget {
           return Text('Failed to load SNP sets: ${snapshot.error}');
         }
         if (!snapshot.hasData) {
-          return const SizedBox(
-            height: 20,
-            width: 20,
-            child: CircularProgressIndicator(strokeWidth: 2),
-          );
+          return _smallSpinner;
         }
 
         final snps = snapshot.data!;
@@ -270,22 +262,7 @@ class SnpSelector extends StatelessWidget {
                   value: null,
                   child: Text('No SNP set'),
                 ),
-                ...snps.map(
-                  (s) => DropdownMenuItem<Snp?>(
-                    value: s,
-                    enabled: s.status == SnpImportStatus.ready,
-                    child: Text(
-                      s.status == SnpImportStatus.ready
-                          ? s.name
-                          : '${s.name} (${statusLabel(s.status)})',
-                      style: TextStyle(
-                        color: s.status == SnpImportStatus.ready
-                            ? null
-                            : context.colours.onSurfaceVariant,
-                      ),
-                    ),
-                  ),
-                ),
+                for (final s in snps) _item(context, s),
               ],
             ),
             if (dangling)
@@ -302,4 +279,27 @@ class SnpSelector extends StatelessWidget {
       },
     );
   }
+
+  /// One set in the dropdown. A set that is not ready yet is listed with its
+  /// status, but cannot be chosen.
+  DropdownMenuItem<Snp?> _item(BuildContext context, Snp snp) {
+    final ready = snp.status == SnpImportStatus.ready;
+    return DropdownMenuItem<Snp?>(
+      value: snp,
+      enabled: ready,
+      child: Text(
+        ready ? snp.name : '${snp.name} (${statusLabel(snp.status)})',
+        style: TextStyle(
+          color: ready ? null : context.colours.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
 }
+
+/// What a value still being fetched shows in place of its control.
+const _smallSpinner = SizedBox(
+  height: 20,
+  width: 20,
+  child: CircularProgressIndicator(strokeWidth: 2),
+);

@@ -9,7 +9,7 @@ import 'package:serverpod/serverpod.dart';
 /// [GenomeService.scheduleIndexProgressCheck].
 class CheckIndexProgressFutureCall extends FutureCall<Genome> {
   final processService = sl<ProcessService>();
-  final geneService = sl<GenomeService>();
+  final genomeService = sl<GenomeService>();
 
   Future<void> run(Session session, Genome object) async {
     // ⚠️ Serverpod 4 runs future calls *at least* once, so this can arrive twice
@@ -56,13 +56,13 @@ class CheckIndexProgressFutureCall extends FutureCall<Genome> {
         "BWA index process is still running for gene ID: ${genome.id}",
         level: LogLevel.info,
       );
-      await geneService.scheduleIndexProgressCheck(session, genome);
+      await genomeService.scheduleIndexProgressCheck(session, genome);
     } else {
       session.log(
         "BWA index process has finished for gene ID: ${genome.id}",
         level: LogLevel.info,
       );
-      await geneService.indexIsFinished(session, genome);
+      await genomeService.indexIsFinished(session, genome);
     }
   }
 }

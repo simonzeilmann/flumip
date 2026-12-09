@@ -40,26 +40,8 @@ void run(List<String> args) async {
     }),
   );
 
-  // Who may call the API from a browser, and the method rules that go with it.
   // Configured before any route is added, and before the server starts.
-  final rejectedOrigins = <String>[];
-  OriginGuard.current = OriginGuard(
-    OriginPolicy.fromEnvironment(
-      Platform.environment,
-      runMode: pod.runMode,
-      rejected: rejectedOrigins,
-    ),
-  );
-  if (rejectedOrigins.isNotEmpty) {
-    print(
-      'Warning: ignoring entries in ${OriginPolicy.allowedOriginsEnv} that are '
-      'not origins (scheme://host[:port]): ${rejectedOrigins.join(', ')}',
-    );
-  }
-  // Serverpod's own API port is bound to every interface too; same rules.
-  pod.server.addMiddleware(OriginGuard.current.apiPortMiddleware);
-  // nosniff, no framing, no referrer to other sites — on every web response.
-  pod.webServer.addMiddleware(securityHeadersMiddleware, '/');
+  _installOriginGuard(pod);
 
   // Lets the OIDC client secret be supplied as FLUMIP_OIDC_CLIENT_SECRET in the
   // environment, or as `oidcClientSecret` in config/passwords.yaml, rather than
@@ -78,6 +60,95 @@ void run(List<String> args) async {
   // clean 401 that the client can recover from.
   pod.authenticationHandler = flumipAuthenticationHandler;
 
+  _addWebRoutes(pod);
+
+  final authRuntime = sl<AuthRuntime>();
+
+  // Read the configuration before the server accepts a single request, so there
+  // is no window in which the gate is unenforced. This is possible because the
+  // database pool is started in the Serverpod constructor, not in start().
+  //
+  // On a fresh database the settings table does not exist yet — migrations are
+  // applied inside start() — so this read fails. refresh() is total and handles
+  // that itself: until a read succeeds the gate refuses requests (unless the
+  // environment alone switches sign-in and public mode off), and the refresh
+  // after start() picks up the stored settings. A brand-new install therefore
+  // answers 401 for the moment between the two, which is the price of never
+  // starting open on a database blip.
+  await pod.withSession(authRuntime.refresh, enableLogging: false);
+
+  // Start the server.
+  await pod.start();
+
+  // Re-read now that any migrations have been applied, then keep it current. The
+  // periodic refresh doubles as the self-heal for "the identity provider was
+  // unreachable at boot", and prunes expired sessions on the same tick.
+  await pod.withSession(authRuntime.refresh, enableLogging: false);
+  authRuntime.startPeriodicRefresh(pod);
+
+  // Reconcile the SNP tree once the database is migrated. This is what heals an
+  // import that was cut off by the restart we just performed — the row would
+  // otherwise sit at `downloading` forever, since the thing that was updating it
+  // no longer exists. It also backfills the genome link on every SNP predating
+  // custom SNPs, without which the pickers would come up empty after upgrading.
+  //
+  // Deliberately not on the periodic tick: this walks only `customSnpDir`, but
+  // `collectGenomes` — which also calls it — walks the whole genome tree with a
+  // recursive size count, and that is hundreds of gigabytes of stat calls for
+  // data that changes only when somebody puts a file there.
+  //
+  // Never fatal. A server that will not start because a data directory is
+  // missing is far worse than one whose SNP list is briefly stale, and the
+  // "Collect" button re-runs exactly this.
+  await _runStartupStep(
+    pod,
+    (session) => sl<SnpService>().collectCustomSnps(session, atBoot: true),
+    failure:
+        'Could not reconcile SNPs at startup; the server is running anyway.',
+  );
+
+  // Pick up MIP generation runs the restart left behind: a project still
+  // `active` with nothing polling it is checked (and finalised if its mipgen
+  // is gone), and a queue left waiting is started. See recoverRuns.
+  //
+  // Never fatal, for the same reason as above. recoverRuns does not throw;
+  // this is for whatever it calls that one day might.
+  await _runStartupStep(
+    pod,
+    (session) => sl<MipgenService>().recoverRuns(session),
+    failure:
+        'Could not recover MIP generation runs at startup; the server is '
+        'running anyway.',
+  );
+}
+
+/// Decides who may call the API from a browser, and the method rules that go
+/// with it, and installs that on both ports together with the security
+/// headers.
+void _installOriginGuard(Serverpod pod) {
+  final rejectedOrigins = <String>[];
+  OriginGuard.current = OriginGuard(
+    OriginPolicy.fromEnvironment(
+      Platform.environment,
+      runMode: pod.runMode,
+      rejected: rejectedOrigins,
+    ),
+  );
+  if (rejectedOrigins.isNotEmpty) {
+    print(
+      'Warning: ignoring entries in ${OriginPolicy.allowedOriginsEnv} that are '
+      'not origins (scheme://host[:port]): ${rejectedOrigins.join(', ')}',
+    );
+  }
+  // Serverpod's own API port is bound to every interface too; same rules.
+  pod.server.addMiddleware(OriginGuard.current.apiPortMiddleware);
+  // nosniff, no framing, no referrer to other sites — on every web response.
+  pod.webServer.addMiddleware(securityHeadersMiddleware, '/');
+}
+
+/// Adds every route of the web server: the Flutter app, the track, download
+/// and upload routes, the sign-in flow, and the API under `/api`.
+void _addWebRoutes(Serverpod pod) {
   // Setup the flutter project server.
   final flutterAppDir = Directory('web/app');
 
@@ -148,76 +219,26 @@ void run(List<String> args) async {
     ApiRoute(ApiRoute.forServer(pod.server)),
     '${ApiRoute.prefix}/**',
   );
-
-  final authRuntime = sl<AuthRuntime>();
-
-  // Read the configuration before the server accepts a single request, so there
-  // is no window in which the gate is unenforced. This is possible because the
-  // database pool is started in the Serverpod constructor, not in start().
-  //
-  // On a fresh database the settings table does not exist yet — migrations are
-  // applied inside start() — so this read fails. refresh() is total and handles
-  // that itself: until a read succeeds the gate refuses requests (unless the
-  // environment alone switches sign-in and public mode off), and the refresh
-  // after start() picks up the stored settings. A brand-new install therefore
-  // answers 401 for the moment between the two, which is the price of never
-  // starting open on a database blip.
-  await pod.withSession(authRuntime.refresh, enableLogging: false);
-
-  // Start the server.
-  await pod.start();
-
-  // Re-read now that any migrations have been applied, then keep it current. The
-  // periodic refresh doubles as the self-heal for "the identity provider was
-  // unreachable at boot", and prunes expired sessions on the same tick.
-  await pod.withSession(authRuntime.refresh, enableLogging: false);
-  authRuntime.startPeriodicRefresh(pod);
-
-  // Reconcile the SNP tree once the database is migrated. This is what heals an
-  // import that was cut off by the restart we just performed — the row would
-  // otherwise sit at `downloading` forever, since the thing that was updating it
-  // no longer exists. It also backfills the genome link on every SNP predating
-  // custom SNPs, without which the pickers would come up empty after upgrading.
-  //
-  // Deliberately not on the periodic tick: this walks only `customSnpDir`, but
-  // `collectGenomes` — which also calls it — walks the whole genome tree with a
-  // recursive size count, and that is hundreds of gigabytes of stat calls for
-  // data that changes only when somebody puts a file there.
-  await pod.withSession(enableLogging: false, (session) async {
-    try {
-      await sl<SnpService>().collectCustomSnps(session, atBoot: true);
-    } catch (e, stackTrace) {
-      // Never fatal. A server that will not start because a data directory is
-      // missing is far worse than one whose SNP list is briefly stale, and the
-      // "Collect" button re-runs exactly this.
-      session.log(
-        'Could not reconcile SNPs at startup; the server is running anyway.',
-        level: LogLevel.error,
-        exception: e,
-        stackTrace: stackTrace,
-      );
-    }
-  });
-
-  // Pick up MIP generation runs the restart left behind: a project still
-  // `active` with nothing polling it is checked (and finalised if its mipgen
-  // is gone), and a queue left waiting is started. See recoverRuns.
-  await pod.withSession(enableLogging: false, (session) async {
-    try {
-      await sl<MipgenService>().recoverRuns(session);
-    } catch (e, stackTrace) {
-      // Never fatal, for the same reason as above. recoverRuns does not throw;
-      // this is for whatever it calls that one day might.
-      session.log(
-        'Could not recover MIP generation runs at startup; the server is '
-        'running anyway.',
-        level: LogLevel.error,
-        exception: e,
-        stackTrace: stackTrace,
-      );
-    }
-  });
 }
+
+/// Runs one start-up [step] in its own session, logging a failure as
+/// [failure] instead of letting it stop the server.
+Future<void> _runStartupStep(
+  Serverpod pod,
+  Future<void> Function(Session session) step, {
+  required String failure,
+}) => pod.withSession(enableLogging: false, (session) async {
+  try {
+    await step(session);
+  } catch (e, stackTrace) {
+    session.log(
+      failure,
+      level: LogLevel.error,
+      exception: e,
+      stackTrace: stackTrace,
+    );
+  }
+});
 
 // The hand-rolled `_withSession` helper that used to live here is gone:
 // Serverpod 4 provides `Serverpod.withSession`, which does the same thing and

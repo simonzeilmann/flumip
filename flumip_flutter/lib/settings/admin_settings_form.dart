@@ -203,31 +203,7 @@ class AdminSettingsForm extends StatelessWidget {
             ),
           ],
         ),
-        // ⚠️ Write-only. The save path reads `.text`, sends it, then clears it —
-        // so an empty field means "keep what is stored".
-        TextField(
-          controller: form.smtpPassword,
-          obscureText: true,
-          autocorrect: false,
-          enableSuggestions: false,
-          decoration: InputDecoration(
-            labelText: 'SMTP password',
-            helperMaxLines: 3,
-            helperText: smtpPasswordConfigured
-                ? 'A password is stored. Type here to replace it; leave '
-                      'empty to keep it.'
-                : 'No password stored. Leave empty for a relay that needs '
-                      'no authentication.',
-            suffixIcon: smtpPasswordConfigured
-                ? const Tooltip(
-                    message:
-                        'A password is stored on the server. It is '
-                        'never sent back to the browser.',
-                    child: Icon(Icons.check, size: 18),
-                  )
-                : null,
-          ),
-        ),
+        _smtpPasswordField(),
         SwitchListTile(
           value: form.startTLS,
           title: const Text('Start TLS'),
@@ -249,33 +225,61 @@ class AdminSettingsForm extends StatelessWidget {
             onChanged();
           },
         ),
-        // Validates the SMTP configuration above without having to run a job.
-        // Uses the currently saved settings, so save first after changing them.
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: TextField(
-                controller: form.testMail,
-                decoration: const InputDecoration(
-                  labelText: 'Send test email to',
-                  hintText: 'you@example.com',
-                ),
-                keyboardType: TextInputType.emailAddress,
-                autocorrect: false,
-              ),
-            ),
-            const SizedBox(width: 10),
-            Padding(
-              padding: const EdgeInsets.only(top: 4),
-              child: OutlinedButton(
-                onPressed: onSendTestMail,
-                child: const Text('Send test email'),
-              ),
-            ),
-          ],
-        ),
+        _testMailRow(),
       ],
+    ],
+  );
+
+  /// ⚠️ Write-only. The save path reads `.text`, sends it, then clears it — so
+  /// an empty field means "keep what is stored".
+  TextField _smtpPasswordField() => TextField(
+    controller: form.smtpPassword,
+    obscureText: true,
+    autocorrect: false,
+    enableSuggestions: false,
+    decoration: InputDecoration(
+      labelText: 'SMTP password',
+      helperMaxLines: 3,
+      helperText: smtpPasswordConfigured
+          ? 'A password is stored. Type here to replace it; leave '
+                'empty to keep it.'
+          : 'No password stored. Leave empty for a relay that needs '
+                'no authentication.',
+      suffixIcon: smtpPasswordConfigured
+          ? const Tooltip(
+              message:
+                  'A password is stored on the server. It is '
+                  'never sent back to the browser.',
+              child: Icon(Icons.check, size: 18),
+            )
+          : null,
+    ),
+  );
+
+  /// Validates the SMTP configuration above without having to run a job. Uses
+  /// the currently saved settings, so save first after changing them.
+  Row _testMailRow() => Row(
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Expanded(
+        child: TextField(
+          controller: form.testMail,
+          decoration: const InputDecoration(
+            labelText: 'Send test email to',
+            hintText: 'you@example.com',
+          ),
+          keyboardType: TextInputType.emailAddress,
+          autocorrect: false,
+        ),
+      ),
+      const SizedBox(width: 10),
+      Padding(
+        padding: const EdgeInsets.only(top: 4),
+        child: OutlinedButton(
+          onPressed: onSendTestMail,
+          child: const Text('Send test email'),
+        ),
+      ),
     ],
   );
 
@@ -336,9 +340,7 @@ class AdminSettingsForm extends StatelessWidget {
   /// Disabled on a public instance, which refuses the password: changing it
   /// there would look like it did something.
   FormSection _security(BuildContext context) {
-    final public =
-        form.publicMode ||
-        (authStatus?.envOverrides.contains('FLUMIP_PUBLIC_MODE') ?? false);
+    final public = form.publicMode || _publicModeFromEnv;
     return FormSection(
       title: 'Security',
       children: [
@@ -368,25 +370,12 @@ class AdminSettingsForm extends StatelessWidget {
         if (settingsPasswordIsDefault && !public)
           Padding(
             padding: const EdgeInsets.only(top: 8),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Icon(
-                  Icons.warning_amber_rounded,
-                  size: 18,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: Text(
-                    'This install still uses the default settings password. '
-                    'Anyone who knows it can configure this server.',
-                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              ],
+            child: _note(
+              context,
+              Icons.warning_amber_rounded,
+              'This install still uses the default settings password. '
+              'Anyone who knows it can configure this server.',
+              context.colours.error,
             ),
           ),
       ],
@@ -411,8 +400,7 @@ class AdminSettingsForm extends StatelessWidget {
   FormSection _publicInstanceSection(BuildContext context) {
     // Set in the environment: shown, but not editable, like the sign-in fields
     // the environment overrides — a value saved here would silently do nothing.
-    final fromEnv =
-        authStatus?.envOverrides.contains('FLUMIP_PUBLIC_MODE') ?? false;
+    final fromEnv = _publicModeFromEnv;
     // Only ever stops it being switched *on*: switching off is the way out of
     // a public instance whose sign-in has gone wrong, and has to stay open.
     final blocker = fromEnv || form.publicMode
@@ -453,125 +441,115 @@ class AdminSettingsForm extends StatelessWidget {
                 },
         ),
         if (blocker != null)
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(
-                Icons.lock_outline,
-                size: 18,
-                color: context.colours.onSurfaceVariant,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  blocker,
-                  style: context.text.bodySmall?.copyWith(
-                    color: context.colours.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
+          _note(
+            context,
+            Icons.lock_outline,
+            blocker,
+            context.colours.onSurfaceVariant,
           ),
-        if (form.publicMode) ...[
-          ResponsiveRow(
-            minChildWidth: 220,
-            flex: const [1, 2],
-            children: [
-              TextField(
-                controller: form.projectRetentionHours,
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                decoration: const InputDecoration(
-                  labelText: "Keep a visitor's project for (hours)",
-                  helperMaxLines: 2,
-                  helperText:
-                      '48 is two days, 168 a week. Also what each "Keep longer" '
-                      'adds.',
-                ),
-              ),
-              // ⚠️ Says plainly which way the setting bites. Raising it
-              // reprieves projects already queued for deletion; lowering it
-              // cannot pull an existing deadline forward, because nothing wakes
-              // up earlier than the time it was given.
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  'Raising this spares projects already scheduled for '
-                  'deletion. Lowering it applies to new projects only.',
-                  style: context.text.bodySmall?.copyWith(
-                    color: context.colours.onSurfaceVariant,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _number(
-                form.maxProjectLifetimeDays,
-                'Longest a project can be kept (days)',
-                helper: 'How far "Keep longer" can go, from creation.',
-              ),
-              _number(
-                form.guestMaxProjects,
-                'Projects per visitor',
-                helper: '0 means no limit.',
-              ),
-            ],
-          ),
-          // Visitors upload, never import from a URL: that would have the
-          // server fetch whatever address an anonymous visitor typed.
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _number(
-                form.guestSnpMaxMegabytes,
-                'Largest SNP file a visitor can upload (MB)',
-                helper: '0 means visitors cannot add SNP sets.',
-              ),
-              _number(
-                form.guestMaxSnps,
-                'SNP sets per visitor',
-                helper: '0 means no limit.',
-              ),
-              _number(
-                form.guestSnpRetentionDays,
-                "Keep a visitor's SNP set for (days)",
-                helper: 'Deleted when that day ends. It cannot be extended.',
-              ),
-            ],
-          ),
-          TextField(
-            controller: form.publicNoticeText,
-            minLines: 2,
-            maxLines: 6,
-            decoration: const InputDecoration(
-              labelText: 'Terms of use on the entry notice',
-              helperMaxLines: 3,
-              helperText:
-                  'Empty uses the default: non-commercial, academic research '
-                  'use only. The cookie paragraph is always shown.',
-            ),
-          ),
-          _number(
-            form.termsVersion,
-            'Terms version',
-            helper:
-                'Raise it after changing the terms: every visitor has to '
-                'accept again. Their projects are kept.',
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _url(form.imprintUrl, 'Imprint (Impressum) URL'),
-              _url(form.privacyUrl, 'Privacy policy URL'),
-            ],
-          ),
-        ],
+        if (form.publicMode) ..._publicInstanceFields(context),
       ],
     );
   }
+
+  /// What a public instance needs that an internal one does not: how long a
+  /// visitor's things are kept, how many they may have, and what the entry
+  /// notice and the footer say.
+  List<Widget> _publicInstanceFields(BuildContext context) => [
+    ResponsiveRow(
+      minChildWidth: 220,
+      flex: const [1, 2],
+      children: [
+        TextField(
+          controller: form.projectRetentionHours,
+          keyboardType: TextInputType.number,
+          inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+          decoration: const InputDecoration(
+            labelText: "Keep a visitor's project for (hours)",
+            helperMaxLines: 2,
+            helperText:
+                '48 is two days, 168 a week. Also what each "Keep longer" '
+                'adds.',
+          ),
+        ),
+        // ⚠️ Says plainly which way the setting bites. Raising it
+        // reprieves projects already queued for deletion; lowering it
+        // cannot pull an existing deadline forward, because nothing wakes
+        // up earlier than the time it was given.
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: Text(
+            'Raising this spares projects already scheduled for '
+            'deletion. Lowering it applies to new projects only.',
+            style: context.mutedSmall,
+          ),
+        ),
+      ],
+    ),
+    ResponsiveRow(
+      minChildWidth: 220,
+      children: [
+        _number(
+          form.maxProjectLifetimeDays,
+          'Longest a project can be kept (days)',
+          helper: 'How far "Keep longer" can go, from creation.',
+        ),
+        _number(
+          form.guestMaxProjects,
+          'Projects per visitor',
+          helper: '0 means no limit.',
+        ),
+      ],
+    ),
+    // Visitors upload, never import from a URL: that would have the
+    // server fetch whatever address an anonymous visitor typed.
+    ResponsiveRow(
+      minChildWidth: 220,
+      children: [
+        _number(
+          form.guestSnpMaxMegabytes,
+          'Largest SNP file a visitor can upload (MB)',
+          helper: '0 means visitors cannot add SNP sets.',
+        ),
+        _number(
+          form.guestMaxSnps,
+          'SNP sets per visitor',
+          helper: '0 means no limit.',
+        ),
+        _number(
+          form.guestSnpRetentionDays,
+          "Keep a visitor's SNP set for (days)",
+          helper: 'Deleted when that day ends. It cannot be extended.',
+        ),
+      ],
+    ),
+    TextField(
+      controller: form.publicNoticeText,
+      minLines: 2,
+      maxLines: 6,
+      decoration: const InputDecoration(
+        labelText: 'Terms of use on the entry notice',
+        helperMaxLines: 3,
+        helperText:
+            'Empty uses the default: non-commercial, academic research '
+            'use only. The cookie paragraph is always shown.',
+      ),
+    ),
+    _number(
+      form.termsVersion,
+      'Terms version',
+      helper:
+          'Raise it after changing the terms: every visitor has to '
+          'accept again. Their projects are kept.',
+    ),
+    ResponsiveRow(
+      minChildWidth: 220,
+      children: [
+        _url(form.imprintUrl, 'Imprint (Impressum) URL'),
+        _url(form.privacyUrl, 'Privacy policy URL'),
+      ],
+    ),
+  ];
 
   /// Limits that keep one busy day from swamping the server. They apply to every
   /// install, and are off until set.
@@ -595,6 +573,27 @@ class AdminSettingsForm extends StatelessWidget {
       ),
     ],
   );
+
+  /// Whether `FLUMIP_PUBLIC_MODE` decides public mode, not this form.
+  bool get _publicModeFromEnv =>
+      authStatus?.envOverrides.contains('FLUMIP_PUBLIC_MODE') ?? false;
+
+  /// A sentence with an icon in front, both in [colour]: why something below
+  /// is the way it is.
+  Row _note(BuildContext context, IconData icon, String text, Color colour) =>
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, size: 18, color: colour),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              text,
+              style: context.text.bodySmall?.copyWith(color: colour),
+            ),
+          ),
+        ],
+      );
 
   TextField _number(
     TextEditingController controller,

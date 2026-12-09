@@ -47,6 +47,17 @@ class CustomSnpDraft {
   final PickedFile? tbiFile;
 }
 
+/// What a guest on a public instance may upload, from the server's config.
+class GuestSnpLimits {
+  const GuestSnpLimits({required this.maxBytes, required this.retention});
+
+  /// The largest single file, the index included.
+  final int maxBytes;
+
+  /// How long the set is kept before it is deleted automatically.
+  final Duration retention;
+}
+
 /// Describes a custom SNP set to add.
 ///
 /// Parameter-in, result-out: it makes no client calls of its own, so the caller
@@ -59,17 +70,6 @@ class CustomSnpDraft {
 /// server, so the cookie the upload needs never travels. Somebody who expects to
 /// upload a file should be told why they cannot, not left to conclude the feature
 /// is missing.
-/// What a guest on a public instance may upload, from the server's config.
-class GuestSnpLimits {
-  const GuestSnpLimits({required this.maxBytes, required this.retention});
-
-  /// The largest single file, the index included.
-  final int maxBytes;
-
-  /// How long the set is kept before it is deleted automatically.
-  final Duration retention;
-}
-
 class AddCustomSnpDialog extends StatefulWidget {
   const AddCustomSnpDialog({
     super.key,
@@ -242,19 +242,7 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
               if (widget.guestLimits case final limits?)
                 _guestNote(limits)
               else
-                SwitchListTile(
-                  value: _shared,
-                  contentPadding: EdgeInsets.zero,
-                  onChanged: (v) => setState(() => _shared = v),
-                  title: const Text('Share with everyone on this server'),
-                  // Framed as sharing rather than privacy, so that the default —
-                  // off — reads as the safe choice rather than a restriction.
-                  subtitle: Text(
-                    _shared
-                        ? 'Everyone can see and use this SNP set.'
-                        : 'Only you can see and use it. You can share it later.',
-                  ),
-                ),
+                _shareSwitch(),
             ],
           ),
         ),
@@ -265,30 +253,47 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
           child: const Text('Cancel'),
         ),
         ElevatedButton(
-          onPressed: _canAdd
-              ? () => Navigator.of(context).pop(
-                  CustomSnpDraft(
-                    mode: _mode,
-                    name: _nameController.text.trim(),
-                    description: _descriptionController.text.trim(),
-                    genomeId: widget.genome.id!,
-                    shared: _shared && widget.guestLimits == null,
-                    vcfUrl: _mode == AddSnpMode.url
-                        ? _vcfUrlController.text.trim()
-                        : '',
-                    tbiUrl: _mode == AddSnpMode.url
-                        ? _tbiUrlController.text.trim()
-                        : '',
-                    vcfFile: _mode == AddSnpMode.upload ? _vcfFile : null,
-                    tbiFile: _mode == AddSnpMode.upload ? _tbiFile : null,
-                  ),
-                )
-              : null,
+          onPressed: _canAdd ? () => Navigator.of(context).pop(_draft()) : null,
           child: const Text('Add'),
         ),
       ],
     );
   }
+
+  /// What the dialog answers with: only the fields of the chosen [_mode], so
+  /// a URL typed before switching to upload (or the reverse) is not sent.
+  CustomSnpDraft _draft() {
+    final url = _mode == AddSnpMode.url;
+    return CustomSnpDraft(
+      mode: _mode,
+      name: _nameController.text.trim(),
+      description: _descriptionController.text.trim(),
+      genomeId: widget.genome.id!,
+      shared: _shared && widget.guestLimits == null,
+      vcfUrl: url ? _vcfUrlController.text.trim() : '',
+      tbiUrl: url ? _tbiUrlController.text.trim() : '',
+      vcfFile: url ? null : _vcfFile,
+      tbiFile: url ? null : _tbiFile,
+    );
+  }
+
+  /// The small grey line under a group of fields.
+  TextStyle get _noteStyle =>
+      TextStyle(color: context.colours.onSurfaceVariant, fontSize: 12);
+
+  Widget _shareSwitch() => SwitchListTile(
+    value: _shared,
+    contentPadding: EdgeInsets.zero,
+    onChanged: (v) => setState(() => _shared = v),
+    title: const Text('Share with everyone on this server'),
+    // Framed as sharing rather than privacy, so that the default —
+    // off — reads as the safe choice rather than a restriction.
+    subtitle: Text(
+      _shared
+          ? 'Everyone can see and use this SNP set.'
+          : 'Only you can see and use it. You can share it later.',
+    ),
+  );
 
   /// In place of the share switch: what a guest's set is, and how long it
   /// stays.
@@ -296,7 +301,7 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
     'Only you can see and use it. The file can be up to '
     '${formatBytes(limits.maxBytes)}, and the set is deleted '
     'automatically after ${describeRetention(limits.retention)}.',
-    style: TextStyle(color: context.colours.onSurfaceVariant, fontSize: 12),
+    style: _noteStyle,
   );
 
   Widget _genomeRow() => Container(
@@ -353,10 +358,7 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
             'different origin than the server, so the browser will not send '
             'your session with the upload. This is the same reason sign-in '
             'does not work under `flutter run`.',
-            style: TextStyle(
-              color: context.colours.onSurfaceVariant,
-              fontSize: 12,
-            ),
+            style: _noteStyle,
           ),
         ),
     ],
@@ -392,7 +394,7 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
       'The server downloads the files itself, so this works for files far '
       'larger than a browser upload. It may take a while; the SNP set '
       'shows its progress in the list.',
-      style: TextStyle(color: context.colours.onSurfaceVariant, fontSize: 12),
+      style: _noteStyle,
     ),
   ];
 
@@ -417,16 +419,7 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
       ),
     ],
     const SizedBox(height: 8),
-    Text(
-      widget.guestLimits != null
-          ? 'The server checks the file and builds its tabix index after the '
-                'upload finishes.'
-          : _tbiFile == null
-          ? 'Without an index the server will build one with tabix after '
-                'the upload finishes.'
-          : 'Both files will be sent, one after the other.',
-      style: TextStyle(color: context.colours.onSurfaceVariant, fontSize: 12),
-    ),
+    Text(_uploadNote, style: _noteStyle),
     // Not for a guest, whose files are small by design.
     if (widget.guestLimits == null &&
         _vcfFile != null &&
@@ -440,6 +433,19 @@ class _AddCustomSnpDialogState extends State<AddCustomSnpDialog> {
         ),
       ),
   ];
+
+  /// What happens to the chosen files once they have been sent.
+  String get _uploadNote {
+    if (widget.guestLimits != null) {
+      return 'The server checks the file and builds its tabix index after the '
+          'upload finishes.';
+    }
+    if (_tbiFile == null) {
+      return 'Without an index the server will build one with tabix after '
+          'the upload finishes.';
+    }
+    return 'Both files will be sent, one after the other.';
+  }
 
   Widget _filePicker({
     required String label,

@@ -42,73 +42,52 @@ class ProjectOptionsFields extends StatelessWidget {
       _Group(
         title: 'Capture and arms',
         children: [
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _number(
-                form.minCaptureSize,
-                'Min capture size',
-                helper: 'Above 120.',
-              ),
-              _number(
-                form.maxCaptureSize,
-                'Max capture size',
-                helper: 'Below 250.',
-              ),
-            ],
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _text(
-                form.armLengths,
-                'Arm lengths',
-                helper: 'Optional, e.g. 16:24,16:25,16:26.',
-              ),
-              _text(form.armLengthSums, 'Arm length sums'),
-            ],
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _number(form.extMinLength, 'Ext min length'),
-              _number(form.extMaxLength, 'Ext max length'),
-              _number(form.ligMinLength, 'Lig min length'),
-            ],
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _text(form.tagSizes, 'Tag sizes'),
-              _decimal(form.maskedArmThreshold, 'Masked arm threshold'),
-            ],
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _number(form.targetArmCopy, 'Target arm copy'),
-              _number(form.maxArmCopyProduct, 'Max arm copy product'),
-            ],
-          ),
+          _row([
+            _number(
+              form.minCaptureSize,
+              'Min capture size',
+              helper: 'Above 120.',
+            ),
+            _number(
+              form.maxCaptureSize,
+              'Max capture size',
+              helper: 'Below 250.',
+            ),
+          ]),
+          _row([
+            _text(
+              form.armLengths,
+              'Arm lengths',
+              helper: 'Optional, e.g. 16:24,16:25,16:26.',
+            ),
+            _text(form.armLengthSums, 'Arm length sums'),
+          ]),
+          _row([
+            _number(form.extMinLength, 'Ext min length'),
+            _number(form.extMaxLength, 'Ext max length'),
+            _number(form.ligMinLength, 'Lig min length'),
+          ]),
+          _row([
+            _text(form.tagSizes, 'Tag sizes'),
+            _decimal(form.maskedArmThreshold, 'Masked arm threshold'),
+          ]),
+          _row([
+            _number(form.targetArmCopy, 'Target arm copy'),
+            _number(form.maxArmCopyProduct, 'Max arm copy product'),
+          ]),
         ],
       ),
       _Group(
         title: 'Tiling',
         children: [
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _number(form.featureFlank, 'Feature flank'),
-              _number(form.captureIncrement, 'Capture increment'),
-            ],
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _number(form.maxMipOverlap, 'Max MIP overlap'),
-              _number(form.startingMipOverlap, 'Starting MIP overlap'),
-            ],
-          ),
+          _row([
+            _number(form.featureFlank, 'Feature flank'),
+            _number(form.captureIncrement, 'Capture increment'),
+          ]),
+          _row([
+            _number(form.maxMipOverlap, 'Max MIP overlap'),
+            _number(form.startingMipOverlap, 'Starting MIP overlap'),
+          ]),
           _switch('Tandem Repeats Finder', form.trf, (v) => form.trf = v),
           _switch(
             'Seal both strands',
@@ -146,20 +125,14 @@ class ProjectOptionsFields extends StatelessWidget {
                 .map((m) => DropdownMenuItem(value: m, child: Text(m.name)))
                 .toList(),
           ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _decimal(form.logisticOptimalScore, 'Logistic optimal score'),
-              _decimal(form.svrOptimalScore, 'SVR optimal score'),
-            ],
-          ),
-          ResponsiveRow(
-            minChildWidth: 220,
-            children: [
-              _decimal(form.logisticPriorityScore, 'Logistic priority score'),
-              _decimal(form.svrPriorityScore, 'SVR priority score'),
-            ],
-          ),
+          _row([
+            _decimal(form.logisticOptimalScore, 'Logistic optimal score'),
+            _decimal(form.svrOptimalScore, 'SVR optimal score'),
+          ]),
+          _row([
+            _decimal(form.logisticPriorityScore, 'Logistic priority score'),
+            _decimal(form.svrPriorityScore, 'SVR priority score'),
+          ]),
           _switch(
             'Logistic heuristic',
             form.logisticHeuristic,
@@ -174,6 +147,10 @@ class ProjectOptionsFields extends StatelessWidget {
       ),
     ],
   );
+
+  /// Fields side by side, stacking on a narrow screen.
+  Widget _row(List<Widget> fields) =>
+      ResponsiveRow(minChildWidth: 220, children: fields);
 
   TextField _text(TextEditingController c, String label, {String? helper}) =>
       TextField(
