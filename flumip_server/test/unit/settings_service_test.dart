@@ -31,6 +31,54 @@ void main() {
       },
       tags: ['unit'],
     );
+
+    test('⚠️ updateSettings saves every setting the client can send, and '
+        'leaves the three secrets alone', () async {
+      // `updateSettings` writes a list of columns rather than the whole row,
+      // so that a secret stored by somebody else in the meantime is not put
+      // back. That list has to name every setting the method takes from the
+      // client: one left out is accepted and then silently not saved. Driven
+      // by the model's own protocol fields, so a new setting is covered — or
+      // fails here — without this test being edited.
+      final stored = await settingsService.getSettings(session);
+      await Settings.db.updateRow(
+        session,
+        stored.copyWith(
+          smtpPassword: 'smtp-secret',
+          oidcClientSecret: 'oidc-secret',
+        ),
+      );
+      final before = await settingsService.getSettings(session);
+
+      final changed = <String, dynamic>{};
+      for (final entry in before.toJsonForProtocol().entries) {
+        final value = entry.value;
+        if (entry.key == 'id' || entry.key == '__className__') {
+          changed[entry.key] = value;
+          continue;
+        }
+        expect(
+          value,
+          anyOf(isA<bool>(), isA<int>(), isA<String>()),
+          reason:
+              '${entry.key} is of a kind this test cannot change yet; '
+              'teach it to',
+        );
+        changed[entry.key] = switch (value) {
+          final bool flag => !flag,
+          final int number => number + 7,
+          _ => '$value-changed',
+        };
+      }
+
+      await settingsService.updateSettings(session, Settings.fromJson(changed));
+
+      final after = await settingsService.getSettings(session);
+      expect(after.toJsonForProtocol(), changed);
+      expect(after.smtpPassword, 'smtp-secret');
+      expect(after.oidcClientSecret, 'oidc-secret');
+      expect(after.settingsPassword, before.settingsPassword);
+    }, tags: ['unit']);
   });
 
   withServerpod('Settings password and reset', (sessionBuilder, endpoints) {

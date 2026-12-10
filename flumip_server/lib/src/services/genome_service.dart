@@ -23,6 +23,10 @@ const _bwaIndexSuffixes = [
   '.fa.ann',
 ];
 
+/// The folders of a genome the scan reads, by their exact names.
+const _fastaFolderName = 'fa';
+const _snpFolderName = 'snp';
+
 class GenomeService {
   GenomeService();
 
@@ -199,12 +203,12 @@ class GenomeService {
     // to `indexFasta`, which sets it, and `indexIsFinished`, which clears it.
     var foundIndex = false;
     for (var genomeFile in genomeFolder.listSync().whereType<Directory>()) {
-      if (genomeFile.path.endsWith("fa")) {
+      if (_isNamed(genomeFile, _fastaFolderName)) {
         if (_dirHoldsBwaIndex(genomeFile.path)) {
           existingGenome.indexed = true;
           foundIndex = true;
         }
-      } else if (genomeFile.path.endsWith("snp")) {
+      } else if (_isNamed(genomeFile, _snpFolderName)) {
         await _processSnpFolder(session, existingGenome, genomeFile);
       }
     }
@@ -288,7 +292,7 @@ class GenomeService {
       if (genomeFile is File && genomeFile.path.endsWith("refGene.txt")) {
         genome.refPath = genomeFile.path;
       } else if (genomeFile is Directory) {
-        if (genomeFile.path.endsWith("fa")) {
+        if (_isNamed(genomeFile, _fastaFolderName)) {
           genome.fastaPath = _getFilePath(
             session,
             genomeFile,
@@ -298,7 +302,7 @@ class GenomeService {
           if (_dirHoldsBwaIndex(genomeFile.path)) {
             genome.indexed = true;
           }
-        } else if (genomeFile.path.endsWith("snp")) {
+        } else if (_isNamed(genomeFile, _snpFolderName)) {
           genome.snpFolder = genomeFile.path;
           snps.addAll(await _createSnpsFromFolder(session, genomeFile));
         }
@@ -365,17 +369,33 @@ class GenomeService {
     );
   }
 
-  /// Checks if the specified files string contains FA index files.
+  /// Whether [entity] is called exactly [name].
   ///
-  /// \param filesString The string containing file names.
-  /// \returns A boolean indicating if the string contains FA files.
-  bool _containsFaIndexFiles(String filesString) {
-    return _bwaIndexSuffixes.every(filesString.contains);
+  /// ⚠️ The whole name, not its ending. The scan used to ask `endsWith("fa")`
+  /// and `endsWith("snp")`, so a `dbsnp` or `old_fa` folder beside the real
+  /// ones was read as one of them — and whichever the listing returned last
+  /// supplied the FASTA path. Everything after the scan (`indexFasta`,
+  /// `deleteFastaIndex`, [indexIsFinished]) has only ever looked in `fa`.
+  static bool _isNamed(FileSystemEntity entity, String name) =>
+      entity.path.split('/').last == name;
+
+  /// Whether [entries], the contents of a FASTA directory, are a complete bwa
+  /// index: one file for each of [_bwaIndexSuffixes].
+  ///
+  /// ⚠️ Asked of each file's own name. This used to search the listing's
+  /// `toString()` for the suffixes, which also found them in the middle of a
+  /// name (`hg38.fa.sa.tmp`, a build still being written) and in the name of
+  /// any folder on the way there.
+  bool _containsFaIndexFiles(Iterable<FileSystemEntity> entries) {
+    final files = entries.whereType<File>().toList();
+    return _bwaIndexSuffixes.every(
+      (suffix) => files.any((file) => file.path.endsWith(suffix)),
+    );
   }
 
   /// Whether the FASTA directory at [faDirPath] holds a complete bwa index.
   bool _dirHoldsBwaIndex(String faDirPath) {
-    return _containsFaIndexFiles(Directory(faDirPath).listSync().toString());
+    return _containsFaIndexFiles(Directory(faDirPath).listSync());
   }
 
   /// Clears `indexing` on [genome] when no `bwa index` for it is running.
@@ -470,8 +490,6 @@ class GenomeService {
   /// \param session The current session.
   /// \param id The ID of the genome to index.
   Future<void> indexFasta(Session session, int id) async {
-    ProcessService processService = sl<ProcessService>();
-
     session.log("Indexing Fasta for genome with ID: $id", level: LogLevel.info);
     var genome = await Genome.db.findById(session, id);
     // ⚠️ Four states, four sentences. These were four bare `ArgumentError()`s
@@ -526,17 +544,55 @@ class GenomeService {
       outputPath: "${genome.path}/fa/$bwaIndexLogName",
     );
     genome.indexing = true;
-    genome.indexPID = await processService.getProcessPID(
+    genome.indexPID = await _findIndexPid(session, genome.fastaPath!);
+    // ⚠️ Only the two columns this method owns, here and in the two methods
+    // below. The row was read before bwa was started and its pid looked for;
+    // writing all of it back undid an `updateGenome` (the active switch, the
+    // description) that landed in between.
+    await Genome.db.updateRow(
       session,
-      "bwa",
-      genome.fastaPath!,
+      genome,
+      columns: (t) => [t.indexing, t.indexPID],
     );
-    await Genome.db.updateRow(session, genome);
     await scheduleIndexProgressCheck(session, genome);
     session.log(
       "Indexing started for genome with ID: $id",
       level: LogLevel.info,
     );
+  }
+
+  /// How long [indexFasta] waits between looks for the pid of the bwa it just
+  /// started, and how many looks it takes. About two seconds in all.
+  ///
+  /// Fields rather than constants so tests can take the wait out.
+  Duration pidLookupInterval = const Duration(milliseconds: 200);
+  int pidLookupAttempts = 10;
+
+  /// The pid of the `bwa index` running on [fastaPath], looked for for up to
+  /// about two seconds.
+  ///
+  /// ⚠️ Not just once — the same trap `MipgenService._findMipgenPid` closes.
+  /// bwa is started through `/bin/sh`, and a lookup made before the shell has
+  /// exec'd it finds nothing. That stored pid 0, and the first check a minute
+  /// later read pid 0 as "finished": the genome was marked as not indexed, with
+  /// a failed build, while bwa went on for hours with nothing tracking it.
+  /// Still 0 after every look means it really is gone, which the check then
+  /// reports from the files it left.
+  ///
+  /// Matched on ` index <fasta>`, which is what every later liveness check
+  /// holds the pid to ([isIndexRunOf]) — the bare FASTA path is also on the
+  /// command line of every `bwa aln` a design runs against this genome.
+  Future<int> _findIndexPid(Session session, String fastaPath) async {
+    final processService = sl<ProcessService>();
+    for (var attempt = 1; ; attempt++) {
+      final pid = await processService.getProcessPID(
+        session,
+        "bwa",
+        " index $fastaPath",
+      );
+      if (pid > 0 || attempt >= pidLookupAttempts) return pid;
+      await Future<void>.delayed(pidLookupInterval);
+    }
   }
 
   /// Schedules a delayed future call that polls the BWA index progress for
@@ -570,7 +626,7 @@ class GenomeService {
     //
     // `path` is nullable and was previously concatenated with `+`, which threw
     // on null rather than reporting it.
-    var faFilesString = '';
+    var faFiles = const <FileSystemEntity>[];
     final path = object.path;
     if (path == null) {
       session.log(
@@ -579,7 +635,7 @@ class GenomeService {
       );
     } else {
       try {
-        faFilesString = Directory('$path/fa').listSync().toString();
+        faFiles = Directory('$path/$_fastaFolderName').listSync();
       } on FileSystemException catch (e) {
         session.log(
           "Could not list '$path/fa' for genome ${object.id}; recording it as "
@@ -589,7 +645,7 @@ class GenomeService {
         );
       }
     }
-    if (_containsFaIndexFiles(faFilesString)) {
+    if (_containsFaIndexFiles(faFiles)) {
       object.indexed = true;
       object.indexResults = 0;
     } else {
@@ -599,7 +655,11 @@ class GenomeService {
 
     object.indexing = false;
     object.indexPID = 0;
-    await Genome.db.updateRow(session, object);
+    await Genome.db.updateRow(
+      session,
+      object,
+      columns: (t) => [t.indexed, t.indexResults, t.indexing, t.indexPID],
+    );
     session.log(
       "Indexing marked as finished for genome with ID: ${object.id}",
       level: LogLevel.info,
@@ -651,7 +711,7 @@ class GenomeService {
       }
     }
     genome.indexed = false;
-    await Genome.db.updateRow(session, genome);
+    await Genome.db.updateRow(session, genome, columns: (t) => [t.indexed]);
     session.log("Index deleted for genome with ID: $id", level: LogLevel.info);
   }
 

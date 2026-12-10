@@ -292,7 +292,17 @@ class SnpEndpoint extends FlumipEndpoint {
         ..bytesDownloaded = 0
         ..totalBytes = 0
         ..statusUpdated = DateTime.now().toUtc();
-      await Snp.db.updateRow(session, snp);
+      await Snp.db.updateRow(
+        session,
+        snp,
+        columns: (t) => [
+          t.status,
+          t.statusMessage,
+          t.bytesDownloaded,
+          t.totalBytes,
+          t.statusUpdated,
+        ],
+      );
 
       await snpService.scheduleSnpImport(session, snp);
       return snp;
@@ -380,8 +390,12 @@ class SnpEndpoint extends FlumipEndpoint {
       );
       final snp = await _writableCustom(session, snpId);
       snp.private = !shared;
-      await Snp.db.updateRow(session, snp);
-      return snp;
+      // ⚠️ Only this column, and the row as the database now has it is what
+      // goes back. An import heartbeats `status` and its byte counts every
+      // couple of seconds; writing the whole row loaded a moment ago could put
+      // a set that had just become `ready` back to `downloading`, with no
+      // import left to move it on.
+      return Snp.db.updateRow(session, snp, columns: (t) => [t.private]);
     },
   );
 
@@ -404,8 +418,12 @@ class SnpEndpoint extends FlumipEndpoint {
       snp
         ..name = trimmed
         ..description = description.trim();
-      await Snp.db.updateRow(session, snp);
-      return snp;
+      // Only these two columns, for the reason given in [setShared].
+      return Snp.db.updateRow(
+        session,
+        snp,
+        columns: (t) => [t.name, t.description],
+      );
     },
   );
 
@@ -555,7 +573,7 @@ class SnpEndpoint extends FlumipEndpoint {
   Future<void> _giveDirectory(Session session, Snp snp) async {
     final dir = await snpService.createUserDirectory(session, snp.id!);
     snp.folder = dir.path;
-    await Snp.db.updateRow(session, snp);
+    await Snp.db.updateRow(session, snp, columns: (t) => [t.folder]);
   }
 
   Future<Snp> _requireSnp(Session session, int snpId) async {

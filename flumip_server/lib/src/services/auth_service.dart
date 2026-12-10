@@ -586,7 +586,12 @@ class AuthService {
     );
 
     authSession.lastSeen = now;
-    await AuthSession.db.updateRow(session, authSession);
+    // Only what this method changed: `expires` slides for a guest, above.
+    await AuthSession.db.updateRow(
+      session,
+      authSession,
+      columns: (t) => [t.lastSeen, t.expires],
+    );
 
     return IssuedApiToken(
       token: token,

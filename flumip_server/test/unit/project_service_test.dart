@@ -777,6 +777,30 @@ void main() {
       );
     }, tags: ['unit']);
 
+    test('⚠️ addGeneToProject judges the symbol as typed, like a pasted '
+        'list', () async {
+      // It used to upper-case first and check afterwards, which lets through
+      // the two letters that only *become* plain ones that way: the dotless
+      // `ı` and the long `ſ`. "bırc5" was stored as BIRC5 here while
+      // `addGenesToProject` refused it.
+      final project = await seedProject(session, options: 1);
+
+      for (final typed in ['bırc5', 'ſox2', 'groß']) {
+        await expectLater(
+          () => projectService.addGeneToProject(session, project.id!, typed),
+          throwsMessage('"$typed" cannot be one'),
+          reason: 'accepted "$typed"',
+        );
+        await expectLater(
+          () => projectService.addGenesToProject(session, project.id!, [typed]),
+          throwsMessage('"$typed" cannot be one'),
+        );
+      }
+
+      final reread = await projectService.getProject(session, project.id!);
+      expect(reread.genes ?? const <String>[], isEmpty);
+    }, tags: ['unit']);
+
     test('⚠️ addGeneToProject rejects a duplicate typed in any case', () async {
       // The bug this pins. The duplicate check read the string as typed while
       // the list stores it upper-cased, so `contains('myh11')` never matched the

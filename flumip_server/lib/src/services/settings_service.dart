@@ -459,6 +459,52 @@ class SettingsService {
     return (password: generateSettingsPassword(), generated: true);
   }
 
+  /// The columns [updateSettings] writes: every setting the settings tab sends,
+  /// and none of the `serverOnly` secrets.
+  ///
+  /// ⚠️ Must list exactly what [updateSettings] assigns. A setting missing here
+  /// is accepted from the client and then silently not saved;
+  /// `settings_service_test.dart` holds the two together.
+  static List<Column> _clientSettableColumns(SettingsTable t) => [
+    t.projectRetentionHours,
+    t.publicMode,
+    t.maxProjectLifetimeDays,
+    t.guestMaxProjects,
+    t.guestSnpMaxMegabytes,
+    t.guestMaxSnps,
+    t.guestSnpRetentionDays,
+    t.termsVersion,
+    t.publicNoticeText,
+    t.imprintUrl,
+    t.privacyUrl,
+    t.maxConcurrentRuns,
+    t.maxBwaThreads,
+    t.baseDir,
+    t.projectDir,
+    t.genomeDir,
+    t.customSnpDir,
+    t.snpSourceAllowedHosts,
+    t.toolsDir,
+    t.mipgenExecutable,
+    t.exonExtractScript,
+    t.bigGenePredToGenePredExecutable,
+    t.mailActive,
+    t.smtpServer,
+    t.smtpPort,
+    t.smtpUser,
+    t.smtpFrom,
+    t.startTLS,
+    t.loginRequired,
+    t.oidcIssuer,
+    t.oidcClientId,
+    t.oidcScopes,
+    t.oidcButtonLabel,
+    t.oidcAllowedEmailDomains,
+    t.oidcAdminEmails,
+    t.oidcDepartmentClaim,
+    t.authPublicUrl,
+  ];
+
   /// Updates the settings in the database.
   ///
   /// Merges [settings] into the stored row instead of replacing it: only the
@@ -524,7 +570,16 @@ class SettingsService {
     // serverOnly, arrives as null from the client, and is written only by
     // setSettingsPassword.
 
-    await Settings.db.updateRow(session, stored);
+    // ⚠️ Exactly the columns assigned above ([_clientSettableColumns]), never
+    // the whole row. The three write-only secrets live in this row too, each
+    // with a setter of its own; a whole-row write here put back whichever
+    // values this call had read, undoing a secret another administrator stored
+    // in between.
+    await Settings.db.updateRow(
+      session,
+      stored,
+      columns: _clientSettableColumns,
+    );
     session.log("Settings updated successfully", level: LogLevel.info);
   }
 

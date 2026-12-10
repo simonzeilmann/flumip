@@ -309,6 +309,9 @@ class GenomeController extends ChangeNotifier {
     } catch (e) {
       _mutating = false;
       _say('$whatFailed: ${describeError(e)}');
+      // A poll tick that fired while the call was out stood down without
+      // scheduling the next one; see [toggleActive].
+      if (!_disposed) _rearm();
     }
   }
 
@@ -317,10 +320,16 @@ class GenomeController extends ChangeNotifier {
   /// ⚠️ Optimistic, with a rollback. Without the rollback the switch stayed where
   /// the user left it even though the server had refused, so the interface
   /// asserted something untrue until the next poll happened to correct it.
+  ///
+  /// ⚠️ The selection is remembered across the call. The answer can land after
+  /// another genome was opened, and the banner belongs to the pane on screen:
+  /// a refusal for the genome just left is reported through [messages] instead
+  /// of being put over the one now shown.
   Future<void> toggleActive(bool value) async {
     final genome = _selectedGenome;
     if (genome == null) return;
     final previous = genome.active;
+    final selection = _selection;
 
     genome.active = value;
     _notify();
@@ -331,8 +340,23 @@ class GenomeController extends ChangeNotifier {
     } catch (e) {
       _mutating = false;
       genome.active = previous;
-      _detailError = 'Could not change the genome: ${describeError(e)}';
+      final problem = 'Could not change the genome: ${describeError(e)}';
+      if (selection == _selection) {
+        _detailError = problem;
+      } else {
+        _say(problem);
+      }
       _notify();
+    }
+    // ⚠️ Both the poll and a read in flight stand down while a change is out
+    // ([_rearm], [refreshSelected]), and neither comes back on its own: a tick
+    // that fired meanwhile ended the poll of an index being built, and a genome
+    // opened meanwhile lost its first read. So pick up whichever applies.
+    if (_disposed) return;
+    if (selection == _selection) {
+      _rearm();
+    } else {
+      unawaited(refreshSelected(quiet: true));
     }
   }
 

@@ -599,7 +599,12 @@ class ProjectService {
       session.log("Supplied gene is empty", level: LogLevel.error);
       throw ArgumentException(message: 'Enter a gene symbol.');
     }
-    if (!geneSymbol.hasMatch(normalised)) {
+    // ⚠️ The string as typed is what gets checked, exactly as in
+    // [_normaliseGenes]. Upper-casing first let through the two letters that
+    // only *become* plain ones that way — the dotless `ı` (I) of a Turkish
+    // keyboard and the long `ſ` (S) — so "bırc5" was stored as BIRC5 here and
+    // refused in a pasted list.
+    if (!geneSymbol.hasMatch(typed)) {
       session.log(
         "Gene name contains invalid characters",
         level: LogLevel.error,

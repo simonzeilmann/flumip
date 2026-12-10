@@ -574,6 +574,122 @@ void main() {
     });
   });
 
+  group('⚠️ a change that answers late', () {
+    /// A controller whose `updateGenome` answers when [update] does, and whose
+    /// reads are recorded in [reads].
+    GenomeController build(
+      Completer<void> update,
+      List<int> reads, {
+      bool indexing = false,
+    }) {
+      final controller = GenomeController(
+        loadCategories: () async => const [],
+        loadGenomes: (_) async => const [],
+        loadGenome: (id) async {
+          reads.add(id);
+          return genomeFixture(id: id, indexing: indexing);
+        },
+        indexGenome: (id) async {},
+        deleteIndex: (id) async {},
+        updateGenome: (id, g) => update.future,
+        scanForGenomes: () async {},
+        recheckSnpSets: () async {},
+      );
+      addTearDown(controller.dispose);
+      return controller;
+    }
+
+    test('a refusal for a genome already left is not put over the next one, '
+        'and the next one still gets its read', () async {
+      // The banner belongs to the pane on screen. The refusal used to land on
+      // whichever genome was open by then; and that genome's own first read,
+      // answering while the change was out, had been dropped for good.
+      final update = Completer<void>();
+      final reads = <int>[];
+      final controller = build(update, reads);
+      final messages = <String>[];
+      controller.messages.listen(messages.add);
+
+      controller.selectGenome(genomeFixture(id: 1));
+      await pumpEventQueue();
+      final first = controller.selectedGenome!;
+
+      final toggling = controller.toggleActive(false);
+      controller.selectGenome(genomeFixture(id: 2));
+      await pumpEventQueue();
+      reads.clear();
+
+      update.completeError(Exception('read only'));
+      await toggling;
+      await pumpEventQueue();
+
+      expect(first.active, isTrue, reason: 'rolled back on the genome it was');
+      expect(controller.selectedGenome!.id, 2);
+      expect(controller.detailError, isNull);
+      expect(messages.single, contains('read only'));
+      expect(reads, [2]);
+    });
+
+    // `testWidgets` for its fake clock: these two are about a timer firing.
+    testWidgets('a poll tick that fired meanwhile does not end the poll', (
+      tester,
+    ) async {
+      // The tick stands down while a change is out and schedules nothing. With
+      // no re-arm afterwards an index being built stopped being watched: the
+      // pane read "indexing" until something else made it re-read.
+      final update = Completer<void>();
+      final reads = <int>[];
+      final controller = build(update, reads, indexing: true);
+      controller.selectGenome(genomeFixture(indexing: true));
+      await tester.pump();
+
+      unawaited(controller.toggleActive(false));
+      await tester.pump(const Duration(seconds: 30));
+      reads.clear();
+
+      update.complete();
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+
+      expect(reads, isNotEmpty, reason: 'the poll picked up again');
+      controller.clearSelection();
+    });
+
+    testWidgets('a failed index action does not end the poll either', (
+      tester,
+    ) async {
+      final answer = Completer<void>();
+      final reads = <int>[];
+      final controller = GenomeController(
+        loadCategories: () async => const [],
+        loadGenomes: (_) async => const [],
+        loadGenome: (id) async {
+          reads.add(id);
+          return genomeFixture(id: id, indexing: true);
+        },
+        indexGenome: (id) => answer.future,
+        deleteIndex: (id) async {},
+        updateGenome: (id, g) async {},
+        scanForGenomes: () async {},
+        recheckSnpSets: () async {},
+      );
+      addTearDown(controller.dispose);
+      controller.selectGenome(genomeFixture(indexing: true));
+      await tester.pump();
+
+      unawaited(controller.indexGenome());
+      await tester.pump(const Duration(seconds: 30));
+      reads.clear();
+
+      answer.completeError(Exception('already being indexed'));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 30));
+
+      expect(reads, isNotEmpty, reason: 'the poll picked up again');
+      controller.clearSelection();
+    });
+  });
+
   group('the library menu', () {
     test('scanning reloads the categories and the open one', () async {
       final h = Harness();

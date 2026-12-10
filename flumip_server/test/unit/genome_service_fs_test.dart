@@ -93,6 +93,113 @@ void main() {
       expect(started.arguments, ['index', '/data/hg38/fa/hg38.fa']);
     }, tags: ['unit']);
 
+    test('⚠️ the pid is looked for again when bwa has not shown up '
+        'yet', () async {
+      // bwa is started through /bin/sh, and a look made before the shell has
+      // exec'd it finds nothing. One look stored pid 0, which the check a
+      // minute later read as "finished" while bwa went on for hours.
+      final genome = await seedGenome(
+        session,
+        name: 'hg38',
+        path: '/data/hg38',
+        fastaPath: '/data/hg38/fa/hg38.fa',
+      );
+      var looks = 0;
+      fake.runHandler = (executable, arguments) {
+        if (executable != 'pgrep') return null;
+        looks++;
+        return looks < 3
+            ? ProcessResult(0, 1, '', '')
+            : ProcessResult(0, 0, '321 bwa index /data/hg38/fa/hg38.fa\n', '');
+      };
+
+      final service = NoScheduleGenomeService()
+        ..pidLookupInterval = Duration.zero;
+      await service.indexFasta(session, genome.id!);
+
+      final reloaded = await GenomeService().getGenome(session, genome.id!);
+      expect(looks, 3);
+      expect(reloaded.indexPID, 321);
+    }, tags: ['unit']);
+
+    test('a bwa that never shows up is recorded as pid 0 after the last '
+        'look', () async {
+      final genome = await seedGenome(
+        session,
+        name: 'hg38',
+        path: '/data/hg38',
+        fastaPath: '/data/hg38/fa/hg38.fa',
+      );
+      fake.stubRun('pgrep', exitCode: 1);
+
+      final service = NoScheduleGenomeService()
+        ..pidLookupInterval = Duration.zero
+        ..pidLookupAttempts = 4;
+      await service.indexFasta(session, genome.id!);
+
+      final reloaded = await GenomeService().getGenome(session, genome.id!);
+      expect(fake.runCalls.where((c) => c.executable == 'pgrep').length, 4);
+      expect(reloaded.indexing, isTrue);
+      expect(reloaded.indexPID, 0);
+    }, tags: ['unit']);
+
+    test("⚠️ a design's bwa on the same FASTA is not taken for the "
+        'index', () async {
+      // The bare FASTA path is on the command line of every `bwa aln` mipgen
+      // runs against this genome; only ` index <fasta>` is the build.
+      final genome = await seedGenome(
+        session,
+        name: 'hg38',
+        path: '/data/hg38',
+        fastaPath: '/data/hg38/fa/hg38.fa',
+      );
+      fake.stubRun(
+        'pgrep',
+        exitCode: 0,
+        stdout:
+            '77 bwa aln -t 4 /data/hg38/fa/hg38.fa reads.fq\n'
+            '321 bwa index /data/hg38/fa/hg38.fa\n',
+      );
+
+      await NoScheduleGenomeService().indexFasta(session, genome.id!);
+
+      final reloaded = await GenomeService().getGenome(session, genome.id!);
+      expect(reloaded.indexPID, 321);
+    }, tags: ['unit']);
+
+    test('⚠️ an edit made while bwa is being started is not '
+        'reverted', () async {
+      // The row is read before bwa is started and its pid looked for, and all
+      // of it used to be written back.
+      final genome = await seedGenome(
+        session,
+        name: 'hg38',
+        path: '/data/hg38',
+        fastaPath: '/data/hg38/fa/hg38.fa',
+      );
+      fake.stubRun(
+        'pgrep',
+        exitCode: 0,
+        stdout: '321 bwa index /data/hg38/fa/hg38.fa\n',
+      );
+      fake.whileRunning = (executable) async {
+        fake.whileRunning = null;
+        await GenomeService().updateGenome(
+          session,
+          genome.id!,
+          genome.copyWith(active: !genome.active, description: 'edited'),
+        );
+      };
+
+      await NoScheduleGenomeService().indexFasta(session, genome.id!);
+
+      final reloaded = await GenomeService().getGenome(session, genome.id!);
+      expect(reloaded.description, 'edited');
+      expect(reloaded.active, !genome.active);
+      expect(reloaded.indexing, isTrue);
+      expect(reloaded.indexPID, 321);
+    }, tags: ['unit']);
+
     test('indexFasta throws for a missing genome', () async {
       expect(
         () => NoScheduleGenomeService().indexFasta(session, -1),
@@ -177,6 +284,57 @@ void main() {
       final reloaded = await genomeService.getGenome(session, genome.id!);
       expect(reloaded.indexed, isFalse);
       expect(reloaded.indexResults, 1);
+      expect(reloaded.indexing, isFalse);
+    }, tags: ['unit']);
+    test('⚠️ a file that only contains an index suffix does not '
+        'count', () async {
+      // The listing's `toString()` used to be searched for the suffixes, so
+      // `hg38.fa.sa.tmp` — a build still being written — stood in for
+      // `hg38.fa.sa`.
+      final base = createTempDir('idxfin');
+      Directory('${base.path}/fa').createSync(recursive: true);
+      File('${base.path}/fa/hg38.fa').writeAsStringSync('>chr1\n');
+      for (final ext in ['.fa.amb', '.fa.pac', '.fa.bwt', '.fa.ann']) {
+        File('${base.path}/fa/hg38$ext').writeAsStringSync('x');
+      }
+      File('${base.path}/fa/hg38.fa.sa.tmp').writeAsStringSync('x');
+      final genome = await seedGenome(
+        session,
+        name: 'hg38',
+        path: base.path,
+        indexing: true,
+      );
+
+      await genomeService.indexIsFinished(session, genome);
+
+      final reloaded = await genomeService.getGenome(session, genome.id!);
+      expect(reloaded.indexed, isFalse);
+      expect(reloaded.indexResults, 1);
+    }, tags: ['unit']);
+
+    test('⚠️ an edit made since the row was read is not reverted', () async {
+      final base = createTempDir('idxfin');
+      writeIndexedFa('${base.path}/fa');
+      final genome = await seedGenome(
+        session,
+        name: 'hg38',
+        path: base.path,
+        indexing: true,
+        indexPID: 5,
+      );
+      await genomeService.updateGenome(
+        session,
+        genome.id!,
+        genome.copyWith(active: !genome.active, description: 'edited'),
+      );
+
+      // Handed the row as it was before the edit.
+      await genomeService.indexIsFinished(session, genome);
+
+      final reloaded = await genomeService.getGenome(session, genome.id!);
+      expect(reloaded.description, 'edited');
+      expect(reloaded.active, !genome.active);
+      expect(reloaded.indexed, isTrue);
       expect(reloaded.indexing, isFalse);
     }, tags: ['unit']);
   });
@@ -365,6 +523,36 @@ void main() {
       expect(after.description, 'edited meanwhile');
       expect(after.active, !g.active);
       expect(after.indexed, isTrue);
+    }, tags: ['unit']);
+
+    test('⚠️ only the folders called exactly fa and snp are read as '
+        'such', () async {
+      // The scan asked `endsWith("fa")` / `endsWith("snp")`, so these two
+      // neighbours were read as the FASTA folder and an SNP folder: whichever
+      // the listing returned last supplied the FASTA path, the genome read as
+      // indexed from an index that is not its own, and `dbsnp` became SNP sets.
+      final base = createTempDir('collect');
+      final genomeDir = '${base.path}/genomes';
+      final hg38 = '$genomeDir/human/hg38';
+      Directory('$hg38/fa').createSync(recursive: true);
+      File('$hg38/refGene.txt').writeAsStringSync('gene\n');
+      File('$hg38/fa/hg38.fa').writeAsStringSync('>chr1\nACGT\n');
+      writeIndexedFa('$hg38/old_fa');
+      final stray = '$hg38/dbsnp/build151';
+      Directory(stray).createSync(recursive: true);
+      File('$stray/all.vcf.gz').writeAsStringSync('v');
+      File('$stray/all.vcf.gz.tbi').writeAsStringSync('t');
+      await overrideSettingsDirs(session, genomeDir: genomeDir);
+
+      // Twice: once creating the genome, once as the re-scan of a known one.
+      await genomeService.collectGenomes(session);
+      await genomeService.collectGenomes(session);
+
+      final g = (await genomeService.getAllGenomes(session)).single;
+      expect(g.fastaPath, '$hg38/fa/hg38.fa');
+      expect(g.indexed, isFalse);
+      expect(g.snpFolder, isNull);
+      expect(await genomeService.getAllSnps(session), isEmpty);
     }, tags: ['unit']);
 
     test('throws when the genome directory does not exist', () async {

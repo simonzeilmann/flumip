@@ -20,6 +20,10 @@ const authCookieName = 'flumip_auth';
 /// as the flow does. See [AuthLoginRoute] for why it exists.
 const authFlowCookieName = 'flumip_auth_flow';
 
+/// The only path [authFlowCookieName] is sent to. Setting and clearing it have
+/// to name the same one, or the browser treats them as two cookies.
+const _flowCookiePath = '/auth/callback';
+
 /// The routes that make up the sign-in flow, run by the *web* server.
 ///
 /// Doing the whole OIDC round trip here rather than in the Flutter app is what
@@ -158,7 +162,7 @@ class AuthLoginRoute extends Route {
           name: authFlowCookieName,
           value: state,
           // Scoped to the callback, so it is not sent anywhere else.
-          path: '/auth/callback',
+          path: _flowCookiePath,
           secure: sl<AuthRuntime>().config.cookieSecure,
           maxAge: AuthService.flowLifetime,
         ),
@@ -239,13 +243,29 @@ class AuthCallbackRoute extends Route {
       // the session history.
       return Response.seeOther(
         Uri.parse('/'),
-        headers: _cookieHeaders(
-          value: result.cookieValue,
-          // Derived from the public scheme, never hard-coded: a Secure cookie on
-          // a plain-HTTP install is silently dropped by the browser and sign-in
-          // looks like a no-op with no error anywhere.
-          secure: config.cookieSecure,
-          maxAge: AuthService.sessionLifetime,
+        headers: Headers.build(
+          (h) => h.setCookie =
+              _setCookie(
+                value: result.cookieValue,
+                // Derived from the public scheme, never hard-coded: a Secure
+                // cookie on a plain-HTTP install is silently dropped by the
+                // browser and sign-in looks like a no-op with no error
+                // anywhere.
+                secure: config.cookieSecure,
+                maxAge: AuthService.sessionLifetime,
+              ).add(
+                // The flow is used up, so its cookie goes too rather than
+                // riding along on every later visit to this path until it
+                // expires. Same name, path and flags as it was set with;
+                // Max-Age=0 drops it.
+                _setCookie(
+                  name: authFlowCookieName,
+                  value: '',
+                  path: _flowCookiePath,
+                  secure: config.cookieSecure,
+                  maxAge: Duration.zero,
+                ).cookies.single,
+              ),
         ),
       );
     } on AuthFlowException catch (e) {

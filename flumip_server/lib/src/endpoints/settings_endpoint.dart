@@ -304,7 +304,14 @@ class SettingsEndpoint extends Endpoint {
       _requireAdminSignInForPublicMode(
         sl<AuthRuntime>().resolveFor(session, settings),
       );
-      await Settings.db.updateRow(session, settings);
+      // ⚠️ Only this column, as for the settings password. Writing the whole
+      // row put back every other setting as this call had read it, so a save
+      // by a second administrator landing in between was silently undone.
+      await Settings.db.updateRow(
+        session,
+        settings,
+        columns: (t) => [t.oidcClientSecret],
+      );
       await sl<AuthRuntime>().broadcastConfigChange(session);
     },
   );
@@ -332,7 +339,12 @@ class SettingsEndpoint extends Endpoint {
       await settingsService.requireAdmin(session, password);
       final settings = await settingsService.getSettings(session);
       settings.smtpPassword = secret.isEmpty ? null : secret;
-      await Settings.db.updateRow(session, settings);
+      // Only this column; see [setOidcClientSecret].
+      await Settings.db.updateRow(
+        session,
+        settings,
+        columns: (t) => [t.smtpPassword],
+      );
     },
   );
 

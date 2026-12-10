@@ -382,8 +382,13 @@ class SettingsController extends ChangeNotifier {
   ///
   /// ⚠️ Drops the loaded settings too: signing out must not leave an
   /// administrator's configuration on screen.
+  ///
+  /// That includes a failed look-up: left set, [_accessFailed] kept the tab on
+  /// its retry view — with the message already cleared — while the new
+  /// identity's access was being asked for, instead of the spinner.
   void _onAuthChanged() {
     _access = null;
+    _accessFailed = false;
     _settings = null;
     _errorMessage = null;
     _usage = null;

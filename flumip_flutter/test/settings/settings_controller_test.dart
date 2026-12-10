@@ -667,6 +667,30 @@ void main() {
     expect(h.controller.settings, isNull);
   });
 
+  test(
+    '⚠️ a new identity starts from loading, not from the last failure',
+    () async {
+      // A failed look-up used to outlive the identity it was for: the tab stayed
+      // on its retry view, with the message already cleared, while the new
+      // identity's access was still being asked for.
+      final h = Harness()..accessThrows = Exception('down');
+      addTearDown(h.controller.dispose);
+      await h.controller.load();
+      expect(h.controller.view, SettingsView.retry);
+
+      h.accessThrows = null;
+      h.auth.notifyListeners();
+
+      expect(
+        h.controller.view,
+        SettingsView.loading,
+        reason: 'asked, no answer',
+      );
+      await pumpEventQueue();
+      expect(h.controller.view, SettingsView.noSettings);
+    },
+  );
+
   group('usage overview', () {
     test('is loaded with the settings', () async {
       final h = Harness(access: accessFixture(isAdmin: true), withUsage: true);
